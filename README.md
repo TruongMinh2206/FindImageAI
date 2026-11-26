@@ -16,6 +16,11 @@ Web album ảnh sự kiện kiểu Shotpik: khách tải lên 1 ảnh selfie, AI
 - Sửa thông tin album, gắn 2 logo, đặt ảnh bìa, xoá ảnh.
 - Thêm ảnh từ máy tính (nhiều ảnh / cả thư mục) hoặc dán link thư mục Google Drive.
 - Trình duyệt tự nén ảnh (2048px + thumbnail 720px), quét khuôn mặt, lưu lên R2, rồi gom nhóm khuôn mặt.
+- Thêm video clip (nên dưới 2 phút, mã H.264): AI quét mỗi giây 1 khung hình, ghi lại ai xuất hiện ở đoạn nào. Video trên 20 MB được tải lên R2 theo từng phần.
+
+**Video**
+- Video nằm chung lưới với ảnh (có nhãn ▶ thời lượng), lọc nhanh bằng nút "Ảnh" / "Video".
+- Khi đang lọc theo khuôn mặt, mở video sẽ thấy các đoạn "Bạn xuất hiện: 0:03–0:12…", bấm để tua tới.
 
 ## Cấu trúc
 
@@ -25,6 +30,7 @@ public/index.html    Giao diện
 public/app.js        Logic trang
 public/faces.js      Bộ AI khuôn mặt: tìm mặt + điểm mốc (face-api), nhận diện bằng SFace
 public/cluster.js    Gom nhóm khuôn mặt thành từng người
+public/video.js      Quét khuôn mặt trong video theo từng giây, nối thành đoạn xuất hiện
 public/face-api.esm.js, public/model/ssd_*, face_landmark_68_*   Tìm vị trí mặt và điểm mốc (@vladmandic/face-api 1.7.15, MIT)
 public/model/sface.part0.bin + part1.bin   Mô hình nhận diện SFace của OpenCV Zoo (face_recognition_sface_2021dec.onnx, Apache 2.0),
                      cắt làm 2 phần vì Cloudflare giới hạn 25 MB mỗi file; SHA-256 bản gốc 0ba9fbfa…4e79
@@ -34,7 +40,7 @@ wrangler.jsonc       Cấu hình Cloudflare (bucket R2 tên "findimageai")
 
 Dữ liệu trên R2:
 - `index.json` – thông tin album + danh sách ảnh + vector khuôn mặt (Int8, base64). Khách tải 1 lần rồi so khớp trên máy.
-- `p/<id>.jpg` – ảnh 2048px, `t/<id>.jpg` – ảnh thu nhỏ 720px, `f/<...>.jpg` – ảnh đại diện từng người, `l/<id>.png` – logo.
+- `p/<id>.jpg` – ảnh 2048px, `t/<id>.jpg` – ảnh thu nhỏ 720px, `v/<id>.mp4|mov|webm` – video gốc (p/ và t/ là khung hình đại diện), `f/<...>.jpg` – ảnh đại diện từng người, `l/<id>.png` – logo.
 
 ## Deploy lên Cloudflare
 

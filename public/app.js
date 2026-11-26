@@ -1,6 +1,7 @@
 // FindImageAI – logic trang album (chạy trên Cloudflare Worker + R2)
 import { clusterFaces as runCluster } from './cluster.js';
 import { loadModels, scanFaces, toCanvas, FACE_VERSION } from './faces.js';
+import { scanVideo, openVideo, isVideoFile, videoExt, fmtTime, mergeSegs } from './video.js';
 const $ = s => document.querySelector(s);
 const ICON_DL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>';
 const ICON_SELFIE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="10" r="3"/><path d="M7 18c1-2.5 3-3.5 5-3.5s4 1 5 3.5"/></svg>';
@@ -14,17 +15,21 @@ const MAX_SELFIES = 3;
 // Ngưỡng khoảng cách giữa 2 vector SFace: cùng người thường < 0.9, khác người thường > 1.2
 const T_VERY = 0.90, T_LIKE = 1.03, T_DEFAULT = 1.03;
 const STRICT_T = T_VERY;      // bấm vào một người: chỉ lấy ảnh "Rất giống"           // số ảnh tối đa cho 1 lần tải zip
+const PART = 20*1048576;      // video lớn hơn mức này được tải lên R2 theo từng phần
 
 /* ---------------- state ---------------- */
 const S = {
   publicUrl:'', hasDrive:false, pw:null, canEdit:false,
-  info:{}, photos:[], people:[], cat:null, sort:'time', shown:0,
+  info:{}, photos:[], people:[], cat:null, kind:null, sort:'time', shown:0,
   selfie:null, selfieUrl:null, threshold:T_DEFAULT, matches:new Map(),
   person:null,
   lbList:[], lbIdx:0, busy:false, stop:false,
 };
 const fileUrl = key => key ? (S.publicUrl ? S.publicUrl + '/' + key : '/api/file/' + key) : '';
 const byTime = (a,b)=>(a.taken||a.at||0)-(b.taken||b.at||0);
+const isVid = p => p?.t==='v';
+const vidKey = p => 'v/'+p.id+'.'+p.ext;
+const mediaKeys = p => ['p/'+p.id+'.jpg','t/'+p.id+'.jpg',...(isVid(p)?[vidKey(p)]:[])];
 
 /* ---------------- API ---------------- */
 async function api(path, opts={}){
@@ -144,6 +149,13 @@ function matchPhotos(descs, th){
   }
   return m;
 }
+// Các đoạn [giây bắt đầu, giây kết thúc] trong video có khuôn mặt khớp
+function videoSegs(p, descs, th){
+  if(!isVid(p) || !descs?.length) return [];
+  const segs=[]; p._f.forEach((f,i)=>{ if(descs.some(d=>dist(d,f)<=th)) segs.push(...(p.ts?.[i]||[])); });
+  return mergeSegs(segs);
+}
+const curTh = () => S.strict?STRICT_T:S.threshold;
 let countCache={key:'',m:new Map()};
 function personCounts(){
   const key=S.people.length+'|'+S.photos.length+'|'+(S.people[0]?.av||'');
@@ -185,16 +197,20 @@ function categories(){
   return [...m.keys()].sort((a,b)=>a.localeCompare(b,'vi',{numeric:true}));
 }
 function renderChips(){
-  const cats=categories(), host=$('#chips');
+  const cats=categories(), host=$('#chips'), hasVid=S.photos.some(isVid);
   if(S.cat && !cats.includes(S.cat)) S.cat=null;
-  $('#chipsrow').classList.toggle('nocats',!cats.length); host.textContent=''; if(!cats.length) return;
-  const mk=(label,val)=>{ const b=document.createElement('button'); b.className='chipbtn'+(S.cat===val?' on':''); b.textContent=label; b.title=label;
-    b.onclick=()=>{ S.cat=val; renderChips(); renderGrid(); }; host.appendChild(b); };
-  mk('Tất cả',null); cats.forEach(c=>mk(c,c));
+  if(!hasVid) S.kind=null;
+  $('#chipsrow').classList.toggle('nocats',!cats.length && !hasVid); host.textContent=''; if(!cats.length && !hasVid) return;
+  const mk=(label,on,fn)=>{ const b=document.createElement('button'); b.className='chipbtn'+(on?' on':''); b.textContent=label; b.title=label;
+    b.onclick=()=>{ fn(); renderChips(); renderGrid(); }; host.appendChild(b); };
+  mk('Tất cả',!S.cat&&!S.kind,()=>{ S.cat=null; S.kind=null; });
+  if(hasVid){ mk('Ảnh',S.kind==='p',()=>S.kind=S.kind==='p'?null:'p'); mk('Video',S.kind==='v',()=>S.kind=S.kind==='v'?null:'v'); }
+  cats.forEach(c=>mk(c,S.cat===c,()=>S.cat=c));
 }
 function currentList(){
   let list=S.photos;
   if(S.cat) list=list.filter(p=>p.c===S.cat);
+  if(S.kind) list=list.filter(p=>isVid(p)===(S.kind==='v'));
   if(S.selfie?.length) list=list.filter(p=>S.matches.has(p.id));
   list=[...list];
   if(S.sort==='new') list.sort((a,b)=>byTime(b,a));
@@ -214,7 +230,11 @@ function tile(p, list, idx){
     const dd=S.matches.get(p.id); b.textContent= dd<T_VERY?'Rất giống':dd<T_LIKE?'Giống':'Có thể giống';
     d.appendChild(b);
   }
-  const dl=document.createElement('button'); dl.className='dl'; dl.innerHTML=ICON_DL; dl.setAttribute('aria-label','Tải ảnh');
+  if(isVid(p)){
+    const v=document.createElement('span'); v.className='vbadge'; v.textContent='▶ '+fmtTime(p.dur||0); d.appendChild(v);
+    d.setAttribute('aria-label','Xem video');
+  }
+  const dl=document.createElement('button'); dl.className='dl'; dl.innerHTML=ICON_DL; dl.setAttribute('aria-label',isVid(p)?'Tải video':'Tải ảnh');
   dl.onclick=e=>{ e.stopPropagation(); downloadOne(p); };
   d.appendChild(dl);
   d.onclick=()=>openLB(list,idx);
@@ -313,11 +333,12 @@ function openFace(){
 }
 document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>{ const m=b.closest('.modal'); if(m.id==='adminModal'&&S.busy){ toast('Đang xử lý ảnh, bấm Dừng trước khi đóng.'); return; } m.classList.add('hidden'); });
 document.querySelectorAll('.modal').forEach(m=>m.addEventListener('click',e=>{ if(e.target===m && m.id!=='confirm' && !(m.id==='adminModal'&&S.busy)) m.classList.add('hidden'); }));
-function wireDrop(el,input,handler){
+const isImageFile = f => f.type.startsWith('image/');
+function wireDrop(el,input,handler,accept=isImageFile){
   input.onchange=()=>{ if(input.files.length) handler([...input.files]); input.value=''; };
   el.addEventListener('dragover',e=>{e.preventDefault(); el.classList.add('over');});
   el.addEventListener('dragleave',()=>el.classList.remove('over'));
-  el.addEventListener('drop',e=>{e.preventDefault(); el.classList.remove('over'); const f=[...e.dataTransfer.files].filter(f=>f.type.startsWith('image/')); if(f.length) handler(f);});
+  el.addEventListener('drop',e=>{e.preventDefault(); el.classList.remove('over'); const f=[...e.dataTransfer.files].filter(accept); if(f.length) handler(f);});
 }
 wireDrop($('#selfieDrop'),$('#selfieInput'),files=>runSelfie(files[0]));
 $('#retrySelfie').onclick=()=>{ S.addMode=false; $('#faceStep1').classList.remove('hidden'); $('#faceStep2').classList.add('hidden'); };
@@ -367,13 +388,17 @@ async function runSelfie(file){
 }
 
 /* ---------------- tải ảnh về ---------------- */
-const fname = p => ((p.name||p.id).replace(/\.[^.]+$/,'').replace(/[^\w\-]+/g,'_').slice(0,80) || p.id) + '.jpg';
-async function fetchPhoto(p){ const r=await fetch('/api/file/p/'+p.id+'.jpg'); if(!r.ok) throw new Error('HTTP '+r.status); return await r.blob(); }
+const fname = p => ((p.name||p.id).replace(/\.[^.]+$/,'').replace(/[^\w\-]+/g,'_').slice(0,80) || p.id) + (isVid(p)?'.'+p.ext:'.jpg');
+async function fetchPhoto(p){ const r=await fetch('/api/file/'+(isVid(p)?vidKey(p):'p/'+p.id+'.jpg')); if(!r.ok) throw new Error('HTTP '+r.status); return await r.blob(); }
 function saveBlob(blob, name){
   const u=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=u; a.download=name;
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(u),4000);
 }
 async function downloadOne(p){
+  if(isVid(p)){   // video có thể nặng: để trình duyệt tải thẳng, khỏi giữ cả file trong bộ nhớ
+    const a=document.createElement('a'); a.href='/api/file/'+vidKey(p); a.download=fname(p);
+    document.body.appendChild(a); a.click(); a.remove(); return;
+  }
   try{ saveBlob(await fetchPhoto(p), fname(p)); }
   catch(e){ toast('Không tải được ảnh: '+e.message); }
 }
@@ -397,11 +422,31 @@ onAct('zip',async()=>{
 
 /* ---------------- xem ảnh toàn màn hình ---------------- */
 function openLB(list,idx){ S.lbList=list; S.lbIdx=idx; $('#lb').classList.remove('hidden'); document.body.style.overflow='hidden'; showLB(); }
-function closeLB(){ $('#lb').classList.add('hidden'); document.body.style.overflow=''; }
+function stopLBVideo(){ const v=$('#lbVid'); v.pause(); v.removeAttribute('src'); v.load(); }
+function closeLB(){ stopLBVideo(); $('#lb').classList.add('hidden'); document.body.style.overflow=''; }
 function showLB(){
   const p=S.lbList[S.lbIdx]; if(!p){ closeLB(); return; }
-  const img=$('#lbImg'); img.src=fileUrl('t/'+p.id+'.jpg');
-  const full=new Image(); full.src=fileUrl('p/'+p.id+'.jpg'); full.onload=()=>{ if(S.lbList[S.lbIdx]===p) img.src=full.src; };
+  const img=$('#lbImg'), vid=$('#lbVid'), segHost=$('#lbSegs'), video=isVid(p);
+  img.classList.toggle('hidden',video); vid.classList.toggle('hidden',!video); segHost.textContent=''; segHost.classList.add('hidden');
+  stopLBVideo();
+  if(video){
+    vid.poster=fileUrl('t/'+p.id+'.jpg'); vid.src=fileUrl(vidKey(p));
+    // đang lọc theo khuôn mặt: liệt kê các đoạn có người đó, bấm để tua tới
+    const segs=hasFilter()?videoSegs(p,S.selfie,curTh()):[];
+    if(segs.length){
+      const lbl=document.createElement('span'); lbl.textContent='Bạn xuất hiện:'; segHost.appendChild(lbl);
+      for(const [a,b] of segs){
+        const btn=document.createElement('button'); btn.className='seg'; btn.textContent=fmtTime(a)+'–'+fmtTime(b);
+        btn.onclick=()=>{ vid.currentTime=a; vid.play().catch(()=>{}); }; segHost.appendChild(btn);
+      }
+      segHost.classList.remove('hidden');
+      vid.addEventListener('loadedmetadata',()=>{ if(S.lbList[S.lbIdx]===p) vid.currentTime=segs[0][0]; },{once:true});
+    }
+  } else {
+    img.src=fileUrl('t/'+p.id+'.jpg');
+    const full=new Image(); full.src=fileUrl('p/'+p.id+'.jpg'); full.onload=()=>{ if(S.lbList[S.lbIdx]===p) img.src=full.src; };
+  }
+  $('#lbDlLbl').textContent=video?'Tải video':'Tải ảnh';
   $('#lbCount').textContent=(S.lbIdx+1)+' / '+S.lbList.length;
   $('#lbCover').classList.toggle('hidden',!S.canEdit); $('#lbDelete').classList.toggle('hidden',!S.canEdit);
 }
@@ -412,7 +457,11 @@ document.addEventListener('keydown',e=>{
   if(!$('#lb').classList.contains('hidden')){ if(e.key==='Escape') closeLB(); if(e.key==='ArrowLeft') step(-1); if(e.key==='ArrowRight') step(1); return; }
   if(e.key==='Escape') document.querySelectorAll('.modal:not(.hidden)').forEach(m=>{ if(m.id!=='confirm' && !(m.id==='adminModal'&&S.busy)) m.classList.add('hidden'); });
 });
-let tx=null; $('#lb').addEventListener('touchstart',e=>tx=e.touches[0].clientX,{passive:true});
+let tx=null; $('#lb').addEventListener('touchstart',e=>{
+  // chạm vào thanh điều khiển video (tua, âm lượng) thì không tính là vuốt sang ảnh khác
+  const v=$('#lbVid'); if(e.target===v && e.touches[0].clientY>v.getBoundingClientRect().bottom-70){ tx=null; return; }
+  tx=e.touches[0].clientX;
+},{passive:true});
 $('#lb').addEventListener('touchend',e=>{ if(tx==null) return; const dx=e.changedTouches[0].clientX-tx; if(Math.abs(dx)>50) step(dx<0?1:-1); tx=null; });
 $('#lbCover').onclick=async()=>{
   const p=S.lbList[S.lbIdx]; const old=S.info.cover; S.info={...S.info,cover:p.id};
@@ -420,12 +469,13 @@ $('#lbCover').onclick=async()=>{
 };
 $('#lbDelete').onclick=async()=>{
   const p=S.lbList[S.lbIdx];
-  if(!await ask('Xoá ảnh này?','Ảnh sẽ bị xoá vĩnh viễn khỏi album, khách không thấy nữa.','Xoá')) return;
+  const what=isVid(p)?'video':'ảnh';
+  if(!await ask(`Xoá ${what} này?`,`${what[0].toUpperCase()+what.slice(1)} sẽ bị xoá vĩnh viễn khỏi album, khách không thấy nữa.`,'Xoá')) return;
   try{
     S.photos=S.photos.filter(x=>x.id!==p.id);
     if(S.info.cover===p.id) delete S.info.cover;
     await saveIndex();
-    for(const k of ['p/'+p.id+'.jpg','t/'+p.id+'.jpg']) try{ await api('/api/file/'+k,{method:'DELETE'}); }catch(e){}
+    for(const k of mediaKeys(p)) try{ await api('/api/file/'+k,{method:'DELETE'}); }catch(e){}
     const at=S.lbList.indexOf(p); if(at>=0) S.lbList.splice(at,1); if(S.lbIdx>=S.lbList.length) S.lbIdx=0;
     recompute(); renderAll(); showLB(); toast('Đã xoá ảnh');
   }catch(e){ toast('Không xoá được: '+e.message); }
@@ -506,12 +556,13 @@ document.querySelectorAll('[data-logo-del]').forEach(b=>b.onclick=async()=>{
 });
 
 /* thêm ảnh: từ máy tính hoặc Google Drive */
-wireDrop($('#photoDrop'),$('#photoInput'),files=>ingest(fromFiles(files)));
+const isMediaFile = f => isImageFile(f) || isVideoFile(f);
+wireDrop($('#photoDrop'),$('#photoInput'),files=>ingest(fromFiles(files)),isMediaFile);
 $('#folderInput').onchange=e=>{ const f=[...e.target.files]; e.target.value=''; if(f.length) ingest(fromFiles(f)); };
 $('#stopUpload').onclick=()=>{ S.stop=true; $('#upLog').textContent='Đang dừng sau ảnh hiện tại…'; };
 window.addEventListener('beforeunload',e=>{ if(S.busy){ e.preventDefault(); e.returnValue=''; } });
-const fromFiles = files => files.filter(f=>f.type.startsWith('image/')).map(f=>{ const parts=(f.webkitRelativePath||'').split('/');
-  return {name:f.name,size:f.size,taken:f.lastModified||0,cat:parts.length>2?parts[1]:'',blob:async()=>f}; });
+const fromFiles = files => files.filter(isMediaFile).map(f=>{ const parts=(f.webkitRelativePath||'').split('/');
+  return {name:f.name,size:f.size,taken:f.lastModified||0,cat:parts.length>2?parts[1]:'',vid:isVideoFile(f),mime:f.type,blob:async()=>f}; });
 
 $('#driveBtn').onclick=async()=>{
   if(S.busy){ toast('Đang xử lý, chờ xong lượt này.'); return; }
@@ -534,11 +585,60 @@ $('#driveBtn').onclick=async()=>{
     }
     if(!files.length){ log.textContent='Không thấy ảnh nào. Kiểm tra thư mục đã để "Bất kỳ ai có đường liên kết" chưa.'; return; }
     btn.disabled=false; const orig=$('#origChk').checked;
-    await ingest(files.map(f=>({name:f.name,size:+f.size||0,taken:Date.parse(f.modifiedTime)||0,cat:f.cat,
-      blob:async()=>await (await api('/api/drive/img?id='+f.id+(orig?'&orig=1':''))).blob()})));
+    await ingest(files.map(f=>{ const vid=isVideoFile(f);
+      return {name:f.name,size:+f.size||0,taken:Date.parse(f.modifiedTime)||0,cat:f.cat,vid,mime:f.mimeType,
+        blob:async()=>await (await api(vid?'/api/drive/vid?id='+f.id:'/api/drive/img?id='+f.id+(orig?'&orig=1':''))).blob()}; }));
   }catch(e){ log.textContent='Không đọc được Drive: '+e.message; }
   finally{ btn.disabled=false; }
 };
+
+const putJpg=(key,blob)=>api('/api/file/'+key,{method:'PUT',headers:{'content-type':'image/jpeg'},body:blob});
+async function addPhoto(src, blob, deep){
+  const bmp=await fileToBitmap(blob);
+  const res=await scanFaces(bmp,deep);
+  const bigC=toCanvas(bmp,2048), big=await canvasBlob(bigC,.86);
+  const thC=toCanvas(bmp,720), th=await canvasBlob(thC,.8);
+  bmp.close?.();
+  const id=newId();
+  await putJpg('p/'+id+'.jpg',big); await putJpg('t/'+id+'.jpg',th);
+  return { id, name:src.name, osize:src.size, w:thC.width, h:thC.height, bytes:big.size+th.size,
+    at:Date.now(), taken:src.taken||0,
+    f:res.map(r=>encodeFace(r.d)), b:res.map(r=>r.b), q:res.map(r=>r.q), g:res.map(()=>0), v:FACE_VERSION };
+}
+// Ghi kết quả quét video vào bản ghi: mỗi "vệt" khuôn mặt là 1 mặt, kèm các đoạn thời gian xuất hiện
+function applyVideoScan(rec, s){
+  Object.assign(rec,{ dur:s.dur, f:s.faces.map(x=>encodeFace(x.d)), b:s.faces.map(x=>x.b), q:s.faces.map(x=>x.q),
+    g:s.faces.map(()=>0), ts:s.faces.map(x=>x.ts), ft:s.faces.map(x=>x.ft), v:FACE_VERSION });
+  return rec;
+}
+async function addVideo(src, blob, onMsg){
+  onMsg('đang quét khuôn mặt…');
+  // video: quét nhanh (không chia ô) vì quét kỹ mỗi giây sẽ rất lâu; mặt trong clip thường đủ to
+  const s=await scanVideo(blob,{deep:false,shouldStop:()=>S.stop,onProgress:(k,n)=>onMsg(`quét khung hình ${k}/${n}`)});
+  const id=newId(), ext=videoExt(src.name,src.mime||blob.type);
+  const big=await canvasBlob(toCanvas(s.poster,2048),.86), thC=toCanvas(s.poster,720), th=await canvasBlob(thC,.8);
+  const rec=applyVideoScan({ id, t:'v', ext, name:src.name, osize:src.size, w:thC.width, h:thC.height,
+    bytes:blob.size+big.size+th.size, at:Date.now(), taken:src.taken||0 }, s);
+  await putVideo(vidKey(rec), blob, f=>onMsg(`đang tải lên ${Math.round(f*100)}% (${(blob.size/1048576).toFixed(0)} MB)`));
+  await putJpg('p/'+id+'.jpg',big); await putJpg('t/'+id+'.jpg',th);
+  return rec;
+}
+async function putVideo(key, blob, onPct){
+  const type=blob.type||'video/mp4';
+  if(blob.size<=PART){ await api('/api/file/'+key,{method:'PUT',headers:{'content-type':type},body:blob}); onPct?.(1); return; }
+  const {uploadId}=await (await api('/api/mpu/create?key='+encodeURIComponent(key),{method:'POST'})).json();
+  const q='key='+encodeURIComponent(key)+'&uploadId='+encodeURIComponent(uploadId);
+  try{
+    const n=Math.ceil(blob.size/PART), parts=[];
+    for(let i=0;i<n;i++){
+      let r, tries=0;
+      for(;;){ try{ r=await api(`/api/mpu/part?${q}&n=${i+1}`,{method:'PUT',body:blob.slice(i*PART,(i+1)*PART)}); break; }
+        catch(e){ if(++tries>=3 || e.status===401) throw e; await new Promise(ok=>setTimeout(ok,1500*tries)); } }
+      parts.push(await r.json()); onPct?.((i+1)/n);
+    }
+    await api('/api/mpu/complete?'+q,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({parts})});
+  }catch(e){ api('/api/mpu/abort?'+q,{method:'POST'}).catch(()=>{}); throw e; }
+}
 
 async function ingest(sources){
   if(S.busy){ toast('Đang xử lý, chờ xong lượt này.'); return; }
@@ -560,22 +660,14 @@ async function ingest(sources){
     try{
       const bp=getBlob(i); getBlob(i+1); getBlob(i+2);          // tải trước 2 ảnh kế tiếp
       const blob=await bp; blobs[i]=null;
-      const bmp=await fileToBitmap(blob);
-      const res=await scanFaces(bmp,deep);
-      const bigC=toCanvas(bmp,2048), big=await canvasBlob(bigC,.86);
-      const thC=toCanvas(bmp,720), th=await canvasBlob(thC,.8);
-      bmp.close?.();
-      const id=newId();
-      await api('/api/file/p/'+id+'.jpg',{method:'PUT',headers:{'content-type':'image/jpeg'},body:big});
-      await api('/api/file/t/'+id+'.jpg',{method:'PUT',headers:{'content-type':'image/jpeg'},body:th});
-      const rec={ id, name:src.name, osize:src.size, w:thC.width, h:thC.height, bytes:big.size+th.size,
-        at:Date.now(), taken:src.taken||0,
-        f:res.map(r=>encodeFace(r.d)), b:res.map(r=>r.b), q:res.map(r=>r.q), g:res.map(()=>0), v:FACE_VERSION };
+      const head=`${done+1}/${todo.length}`;
+      const rec=src.vid ? await addVideo(src,blob,t=>log.textContent=`Video ${head} (${src.name}): ${t}`) : await addPhoto(src,blob,deep);
       if(src.cat) rec.c=src.cat;
       rec._f=rec.f.map(decodeFace);
-      S.photos.push(rec); faces+=res.length; pending++;
+      S.photos.push(rec); faces+=rec.f.length; pending++;
       if(pending>=SAVE_EVERY){ await saveIndex(); pending=0; }
     }catch(e){
+      if(S.stop) break;                                  // bấm Dừng giữa lúc quét video
       console.error(src.name,e); fails++; lastErr=e.message;
       if(fails>=15 && fails===done+1){ lastErr+=' — dừng vì ảnh nào cũng lỗi'; done++; break; }   // lỗi hàng loạt: dừng sớm, khỏi chạy vô ích
       if(e.status===401){ toast('Phiên quản trị hết hạn, đăng nhập lại.'); break; }
@@ -588,7 +680,8 @@ async function ingest(sources){
   }
   try{ if(pending) await saveIndex(); }catch(e){ toast('Lưu danh sách ảnh bị lỗi: '+e.message); }
   S.photos.sort(byTime);
-  const summary=`${done-fails} ảnh mới, ${faces} khuôn mặt${skipped?`, bỏ qua ${skipped} ảnh đã có`:''}${fails?`, ${fails} ảnh lỗi (${lastErr})`:''}`;
+  const nVid=S.photos.filter(p=>isVid(p)&&p.at>=t0).length, nImg=done-fails-nVid;
+  const summary=`${[nImg?nImg+' ảnh':'',nVid?nVid+' video':''].filter(Boolean).join(' và ')||'0 ảnh'} mới, ${faces} khuôn mặt${skipped?`, bỏ qua ${skipped} ảnh đã có`:''}${fails?`, ${fails} ảnh lỗi (${lastErr})`:''}`;
   try{ if(done-fails>0) await clusterFaces(t=>log.textContent=t); }catch(e){ console.error(e); toast('Gom nhóm khuôn mặt bị lỗi: '+e.message); }
   S.busy=false; $('#stopUpload').classList.add('hidden');
   recompute(); renderAll();
@@ -624,8 +717,11 @@ async function clusterFaces(onMsg){
   if(S.person && !people.some(x=>x.id===S.person)) S.person=null;
 }
 async function makeAvatar(face, key){
-  const blob=await (await fetch('/api/file/p/'+face.p.id+'.jpg')).blob();
-  const bmp=await createImageBitmap(blob);
+  let bmp;
+  if(isVid(face.p)){   // mặt trong video: lấy đúng khung hình rõ nhất của người đó
+    const vid=await openVideo('/api/file/'+vidKey(face.p));
+    try{ await vid.seek(face.p.ft?.[face.i]||0); bmp=vid.frame(); } finally{ vid.close(); }
+  } else bmp=await createImageBitmap(await (await fetch('/api/file/p/'+face.p.id+'.jpg')).blob());
   const b=face.p.b[face.i].map(v=>v/1000);
   const w=b[2]*bmp.width, h=b[3]*bmp.height, cx=b[0]*bmp.width+w/2, cy=b[1]*bmp.height+h/2;
   const side=Math.max(w,h)*1.7;
@@ -658,9 +754,14 @@ $('#rescanBtn').onclick=async()=>{
     for(const p of todo){
       if(S.stop) break;
       try{
-        const bmp=await createImageBitmap(await (await fetch('/api/file/p/'+p.id+'.jpg')).blob());
-        const res=await scanFaces(bmp,true); bmp.close?.();
-        p.f=res.map(r=>encodeFace(r.d)); p._f=p.f.map(decodeFace); p.b=res.map(r=>r.b); p.q=res.map(r=>r.q); p.g=res.map(()=>0); p.v=FACE_VERSION;
+        if(isVid(p)){
+          const blob=await (await api('/api/file/'+vidKey(p))).blob();
+          applyVideoScan(p, await scanVideo(blob,{shouldStop:()=>S.stop})); p._f=p.f.map(decodeFace);
+        } else {
+          const bmp=await createImageBitmap(await (await fetch('/api/file/p/'+p.id+'.jpg')).blob());
+          const res=await scanFaces(bmp,true); bmp.close?.();
+          p.f=res.map(r=>encodeFace(r.d)); p._f=p.f.map(decodeFace); p.b=res.map(r=>r.b); p.q=res.map(r=>r.q); p.g=res.map(()=>0); p.v=FACE_VERSION;
+        }
         if(++pending>=SAVE_EVERY){ await saveIndex(); pending=0; }
       }catch(e){ console.error(p.id,e); fails++; if(e.status===401) break; }
       done++; const eta=Math.round((Date.now()-t0)/done*(todo.length-done)/1000);

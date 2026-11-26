@@ -135,6 +135,7 @@ body.squares .tile img{height:100%;object-fit:cover;aspect-ratio:auto!important}
 .tile .dl{position:absolute;right:8px;bottom:8px;width:40px;height:40px;border-radius:50%;background:rgba(255,255,255,.94);color:var(--ink);display:grid;place-items:center;opacity:0;transition:opacity .2s;box-shadow:var(--shadow-sm)}
 .tile:hover .dl,.tile:focus-within .dl{opacity:1}
 .tile .dl svg{width:16px;height:16px}
+.tile .vbadge{position:absolute;left:8px;bottom:8px;background:rgba(24,14,18,.72);color:#fff;font-size:11px;font-weight:600;padding:4px 9px;border-radius:999px;pointer-events:none}
 .empty{margin:20px 12px;padding:70px 20px;text-align:center;color:var(--muted);background:var(--card);border:1px dashed var(--pink-400);border-radius:var(--r-lg)}
 .empty h3{font-family:var(--serif);color:var(--ink);font-size:24px;font-weight:600;margin-bottom:8px}
 .empty .btn{margin-top:18px}
@@ -206,7 +207,11 @@ footer button{color:var(--muted);text-decoration:underline;min-height:44px;paddi
 .lb .lbtop .sp{flex:1}
 .lb .count{color:rgba(255,255,255,.7);font-size:14px}
 .lb .stage{flex:1;display:flex;align-items:center;justify-content:center;position:relative;min-height:0;padding:0 68px 20px}
-.lb .stage img{max-width:100%;max-height:100%;object-fit:contain;border-radius:6px;user-select:none}
+.lb .stage img,.lb .stage video{max-width:100%;max-height:100%;object-fit:contain;border-radius:6px;user-select:none}
+.lb .stage video{background:#000}
+.lb .segs{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px;padding:0 16px 16px;font-size:13px;color:rgba(255,255,255,.75)}
+.lb .segs .seg{background:rgba(255,255,255,.14);color:#fff;border-radius:999px;padding:6px 12px;font-size:13px;font-variant-numeric:tabular-nums}
+.lb .segs .seg:hover{background:var(--pink);color:#4a1d30}
 .lb .iconbtn,.lb .nav{background:rgba(255,255,255,.12);color:#fff}
 .lb .iconbtn:hover,.lb .nav:hover{background:rgba(255,255,255,.22)}
 .lb .nav{position:absolute;top:50%;transform:translateY(-50%);width:48px;height:48px;border-radius:50%;display:grid;place-items:center}
@@ -399,11 +404,11 @@ footer button{color:var(--muted);text-decoration:underline;min-height:44px;paddi
     </div>
 
     <div class="section">
-      <h3>Thêm ảnh</h3>
-      <p class="sub">AI quét khuôn mặt từng ảnh ngay trong trình duyệt, nén ảnh còn tối đa 2048px rồi lưu. Giữ tab mở đến khi xong và chỉ chạy trên 1 máy cùng lúc. Bị ngắt giữa chừng thì chạy lại, ảnh đã có sẽ tự bỏ qua.</p>
+      <h3>Thêm ảnh &amp; video</h3>
+      <p class="sub">AI quét khuôn mặt từng ảnh ngay trong trình duyệt, nén ảnh còn tối đa 2048px rồi lưu. Video (nên dưới 2 phút, mã H.264) được quét mỗi giây 1 khung hình để biết ai xuất hiện ở đoạn nào, rồi lưu nguyên bản. Giữ tab mở đến khi xong và chỉ chạy trên 1 máy cùng lúc. Bị ngắt giữa chừng thì chạy lại, ảnh đã có sẽ tự bỏ qua.</p>
 
       <div class="field"><label for="driveUrl">Nhập từ Google Drive (dán link thư mục, để chế độ "Bất kỳ ai có đường liên kết")</label>
-        <div class="row left" style="margin-top:0;flex-wrap:nowrap"><input id="driveUrl" placeholder="https://drive.google.com/drive/folders/…" style="flex:1;min-width:0"><button class="btn primary" id="driveBtn">Nhập ảnh</button></div>
+        <div class="row left" style="margin-top:0;flex-wrap:nowrap"><input id="driveUrl" placeholder="https://drive.google.com/drive/folders/…" style="flex:1;min-width:0"><button class="btn primary" id="driveBtn">Nhập</button></div>
       </div>
       <div class="row left" style="margin-top:10px;gap:18px">
         <label class="chk"><input type="checkbox" id="deepChk" checked> Quét kỹ mặt nhỏ (chậm hơn 3–4 lần)</label>
@@ -413,9 +418,9 @@ footer button{color:var(--muted);text-decoration:underline;min-height:44px;paddi
 
       <label class="drop" id="photoDrop">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
-        <b>Hoặc chọn ảnh từ máy tính</b>
-        <small>Kéo thả nhiều ảnh vào đây</small>
-        <input type="file" accept="image/*" multiple id="photoInput" hidden>
+        <b>Hoặc chọn ảnh, video từ máy tính</b>
+        <small>Kéo thả nhiều ảnh, video vào đây</small>
+        <input type="file" accept="image/*,video/*" multiple id="photoInput" hidden>
       </label>
       <div class="row left" style="margin-top:10px">
         <label class="btn">Chọn cả thư mục<input type="file" id="folderInput" webkitdirectory multiple hidden></label>
@@ -448,13 +453,15 @@ footer button{color:var(--muted);text-decoration:underline;min-height:44px;paddi
     <div class="sp"></div>
     <button class="btn hidden" id="lbCover">Đặt làm ảnh bìa</button>
     <button class="btn danger hidden" id="lbDelete">Xoá</button>
-    <button class="btn primary" id="lbDownload"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg><span class="lbl">Tải ảnh</span></button>
+    <button class="btn primary" id="lbDownload"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg><span class="lbl" id="lbDlLbl">Tải ảnh</span></button>
   </div>
   <div class="stage">
     <button class="nav prev" id="lbPrev" aria-label="Ảnh trước"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M15 18l-6-6 6-6"/></svg></button>
     <img id="lbImg" alt="">
+    <video id="lbVid" class="hidden" controls playsinline preload="metadata"></video>
     <button class="nav next" id="lbNext" aria-label="Ảnh sau"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg></button>
   </div>
+  <div class="segs hidden" id="lbSegs"></div>
 </div>
 
 <div class="modal confirm hidden" id="confirm" role="alertdialog" aria-modal="true">
