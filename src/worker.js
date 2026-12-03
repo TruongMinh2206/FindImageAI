@@ -10,9 +10,11 @@
 //   ASSETS – thư mục public/
 
 const INDEX_KEY = 'index.json';
-const FILE_RE = /^((p|t|f)\/[A-Za-z0-9_-]{6,80}\.jpg|l\/[A-Za-z0-9_-]{6,64}\.png|v\/[A-Za-z0-9_-]{6,80}\.(mp4|m4v|mov|webm))$/;
+const ADMIN_KEY = 'admin.json';   // cấu hình chỉ quản trị xem được (VD: link thư mục Drive của từng team)
+const FILE_RE = /^((p|t|f)\/[A-Za-z0-9_-]{6,80}\.jpg|l\/[A-Za-z0-9_-]{6,64}\.png|v\/[A-Za-z0-9_-]{6,80}\.(mp4|m4v|mov|webm)|a\/[A-Za-z0-9_-]{6,80}\.(mp3|m4a|aac|wav|ogg))$/;
 // .mov của điện thoại thường là H.264 nên trả về dạng video/mp4 để trình duyệt chịu phát
-const TYPES = { jpg: 'image/jpeg', png: 'image/png', mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/mp4', webm: 'video/webm' };
+const TYPES = { jpg: 'image/jpeg', png: 'image/png', mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/mp4', webm: 'video/webm',
+  mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg' };
 const typeOf = key => TYPES[key.split('.').pop()] || 'application/octet-stream';
 const FILE_META = key => ({ contentType: typeOf(key), cacheControl: 'public, max-age=31536000, immutable' });
 const DRIVE_ID_RE = /^[A-Za-z0-9_-]{10,100}$/;
@@ -71,6 +73,19 @@ export default {
         await env.BUCKET.put(INDEX_KEY, req.body, {
           httpMetadata: { contentType: 'application/json; charset=utf-8', cacheControl: 'no-store' },
         });
+        return json({ ok: true });
+      }
+    }
+
+    // Cấu hình riêng của quản trị
+    if (path === '/api/admin-config') {
+      if (!isAdmin(req, env)) return json({ error: 'Sai mật khẩu' }, 401);
+      if (method === 'GET') {
+        const obj = await env.BUCKET.get(ADMIN_KEY);
+        return obj ? new Response(obj.body, { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } }) : json({});
+      }
+      if (method === 'PUT') {
+        await env.BUCKET.put(ADMIN_KEY, req.body, { httpMetadata: { contentType: 'application/json; charset=utf-8' } });
         return json({ ok: true });
       }
     }

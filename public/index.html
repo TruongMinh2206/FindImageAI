@@ -199,6 +199,44 @@ footer button{color:var(--muted);text-decoration:underline;min-height:44px;paddi
 .logo-slot .btn{min-height:38px;padding:0 14px;font-size:13px}
 .chk{display:inline-flex;align-items:center;gap:8px;font-size:14px;color:var(--ink-2);min-height:32px;cursor:pointer}
 .chk input{width:18px;height:18px;accent-color:var(--rose)}
+.chiplbl{flex:none;align-self:center;font-size:13px;color:var(--muted);padding-left:6px}
+.field textarea,.field select{width:100%;background:#fff;border:1px solid var(--line);border-radius:var(--r-sm);padding:10px 12px;outline:none;font:inherit;font-size:14px;color:var(--ink)}
+.field select{min-height:44px}
+.field textarea{min-height:150px;resize:vertical;font-family:ui-monospace,Consolas,monospace;font-size:13px;white-space:pre;overflow-x:auto}
+.field textarea:focus,.field select:focus{border-color:var(--pink-400);box-shadow:0 0 0 3px var(--pink-100)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+.teamrow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) auto;gap:8px}
+.teamrow input{width:100%;min-height:44px;background:#fff;border:1px solid var(--line);border-radius:var(--r-sm);padding:10px 12px;outline:none}
+.teamlist{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.teamitem{display:flex;align-items:center;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--pink-50)}
+.teamitem>div{flex:1;min-width:0}
+.teamitem b{display:block;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.teamitem small{color:var(--muted);font-size:12px}
+.teamitem .btn{min-height:36px;padding:0 14px;font-size:13px}
+.edwrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:16px;margin-top:16px;align-items:start}
+.edwrap canvas{display:block;width:auto;max-width:100%;max-height:62vh;margin:0 auto;background:#10225C;border-radius:var(--r)}
+.scenes{display:flex;flex-direction:column;gap:6px;max-height:62vh;overflow:auto;padding-right:2px}
+.scene{display:flex;align-items:center;gap:10px;text-align:left;padding:6px;border-radius:var(--r-sm);border:1px solid var(--line);background:#fff;width:100%}
+.scene.on{border-color:var(--rose);box-shadow:0 0 0 2px var(--pink-200)}
+.scene img{width:52px;height:52px;flex:none;object-fit:cover;border-radius:8px;background:var(--pink-100)}
+.scene span{min-width:0;display:flex;flex-direction:column}
+.scene b{font-size:13px}
+.scene small{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pickgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:6px;margin-top:8px;max-height:240px;overflow:auto}
+.pk{position:relative;aspect-ratio:1;border-radius:8px;overflow:hidden;background:var(--pink-100);border:2px solid transparent}
+.pk.on{border-color:var(--rose)}
+.pk img{width:100%;height:100%;object-fit:cover;display:block}
+.pk span{position:absolute;left:4px;bottom:4px;background:rgba(24,14,18,.72);color:#fff;font-size:10px;padding:2px 6px;border-radius:999px}
+.segrow{padding:8px 10px;border-left:3px solid var(--pink-400);background:var(--pink-50);border-radius:0 var(--r-sm) var(--r-sm) 0}
+.segrow b{display:block;font-size:13px}
+.segrow small{display:block;font-size:12px;color:var(--ink-2);margin-top:2px}
+.segrow small.tx{color:var(--rose)}
+.tplprev{display:flex;flex-direction:column;gap:6px;margin-top:10px;max-height:320px;overflow:auto}
+.teamitem.person>img{width:44px;height:44px;border-radius:50%;object-fit:cover;flex:none;background:var(--pink-100)}
+.teamitem.person input{width:100%;min-height:36px;border:1px solid var(--line);border-radius:var(--r-sm);padding:6px 10px;background:#fff;outline:none;margin-bottom:2px}
+.batchrow{display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:14px;align-items:start}
+.batchrow canvas{width:150px;border-radius:var(--r-sm);background:#10225C}
+.tplpick{display:flex;gap:8px;overflow-x:auto;margin-top:14px;scrollbar-width:none}
 .hint{background:var(--pink-100);border-radius:var(--r-sm);padding:10px 12px;font-size:13px;color:var(--ink-2);margin-top:12px}
 
 /* Xem ảnh toàn màn hình */
@@ -244,6 +282,11 @@ footer button{color:var(--muted);text-decoration:underline;min-height:44px;paddi
   .lb .lbtop .lbl{display:none}
   .two,.logo-slots{grid-template-columns:1fr}
   .stats{grid-template-columns:repeat(2,1fr)}
+  .teamrow,.grid2,.batchrow{grid-template-columns:1fr}
+  .batchrow canvas{width:120px}
+  .edwrap{grid-template-columns:1fr}
+  .edwrap canvas{max-height:50vh}
+  .scenes{max-height:none}
   .tips{grid-template-columns:1fr}
   .sheet{padding:22px 18px}
   .faces{grid-template-columns:repeat(auto-fill,minmax(72px,1fr))}
@@ -282,7 +325,7 @@ footer button{color:var(--muted);text-decoration:underline;min-height:44px;paddi
     <div class="chips" id="chips"></div>
     <button class="sortsel" data-act="sort"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 4v16M7 20l-3-3M7 4l3 3M17 20V4M17 4l-3 3M17 20l3-3"/></svg>Sắp xếp: <b class="sortlbl">Cũ trước</b><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="width:14px;height:14px"><path d="M6 9l6 6 6-6"/></svg></button>
   </div>
-  <div class="filterbar hidden" id="selChip"><img id="selChipImg" alt=""><span><b id="selChipTxt">Ảnh của bạn</b> · <span id="nMine">0</span> ảnh</span><span class="sp"></span><button class="btn" id="clearSel">Bỏ lọc</button></div>
+  <div class="filterbar hidden" id="selChip"><img id="selChipImg" alt=""><span><b id="selChipTxt">Ảnh của bạn</b> · <span id="nMine">0</span> ảnh</span><span class="sp"></span><button class="btn primary hidden" id="mkVideo">Dựng video</button><button class="btn" id="clearSel">Bỏ lọc</button></div>
 </div>
 
 <main>
@@ -407,8 +450,10 @@ footer button{color:var(--muted);text-decoration:underline;min-height:44px;paddi
       <h3>Thêm ảnh &amp; video</h3>
       <p class="sub">AI quét khuôn mặt từng ảnh ngay trong trình duyệt, nén ảnh còn tối đa 2048px rồi lưu. Video (nên dưới 2 phút, mã H.264) được quét mỗi giây 1 khung hình để biết ai xuất hiện ở đoạn nào, rồi lưu nguyên bản. Giữ tab mở đến khi xong và chỉ chạy trên 1 máy cùng lúc. Bị ngắt giữa chừng thì chạy lại, ảnh đã có sẽ tự bỏ qua.</p>
 
-      <div class="field"><label for="driveUrl">Nhập từ Google Drive (dán link thư mục, để chế độ "Bất kỳ ai có đường liên kết")</label>
-        <div class="row left" style="margin-top:0;flex-wrap:nowrap"><input id="driveUrl" placeholder="https://drive.google.com/drive/folders/…" style="flex:1;min-width:0"><button class="btn primary" id="driveBtn">Nhập</button></div>
+      <div class="field"><label for="teamName">Thư mục Google Drive của từng team (để chế độ "Bất kỳ ai có đường liên kết"). Khách sẽ lọc được ảnh theo team chụp.</label>
+        <div class="teamrow"><input id="teamName" placeholder="Tên team / vị trí, VD: Team sân khấu"><input id="driveUrl" placeholder="Link thư mục: https://drive.google.com/drive/folders/…"><button class="btn primary" id="addTeam">Thêm &amp; nhập</button></div>
+        <div class="teamlist" id="teamList"></div>
+        <div class="row left" style="margin-top:10px"><button class="btn primary hidden" id="driveBtn">Cập nhật ảnh, video mới từ tất cả team</button></div>
       </div>
       <div class="row left" style="margin-top:10px;gap:18px">
         <label class="chk"><input type="checkbox" id="deepChk" checked> Quét kỹ mặt nhỏ (chậm hơn 3–4 lần)</label>
@@ -431,6 +476,45 @@ footer button{color:var(--muted);text-decoration:underline;min-height:44px;paddi
     </div>
 
     <div class="section">
+      <h3>Dựng video theo kịch bản</h3>
+      <p class="sub">Mỗi mẫu là 1 bài nhạc + 1 kịch bản. Khách lọc ảnh của mình xong bấm "Dựng video", chọn bài, AI tự xếp ảnh và đoạn video có mặt khách vào từng cảnh rồi xuất ra file video.</p>
+      <div class="teamlist" id="tplAdminList"></div>
+      <div class="grid2">
+        <div class="field"><label for="tplName">Tên mẫu (khách thấy tên này)</label><input id="tplName" placeholder="VD: Sôi động – 30 giây"></div>
+        <div class="field"><label for="tplRatio">Khung hình</label><select id="tplRatio"><option value="9:16">Dọc 9:16 (TikTok, Reels, Story)</option><option value="16:9">Ngang 16:9 (YouTube, Facebook)</option><option value="1:1">Vuông 1:1</option></select></div>
+      </div>
+      <div class="field"><label for="tplMusic">Nhạc nền (mp3 / m4a)</label><input type="file" id="tplMusic" accept="audio/*,.mp3,.m4a"></div>
+      <div class="field"><label for="tplFile">Kịch bản: chọn file Excel (.xlsx) hoặc copy cả bảng từ Excel / Google Sheet rồi dán vào ô bên dưới</label>
+        <input type="file" id="tplFile" accept=".xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt">
+      </div>
+      <div class="field"><label for="tplScript">Nội dung kịch bản</label>
+        <textarea id="tplScript" spellcheck="false" placeholder="Cảnh&#9;Bắt đầu&#9;Kết thúc&#9;Loại&#9;Hiệu ứng&#9;Chuyển cảnh&#9;Chữ&#10;1&#9;0:00&#9;0:03&#9;Ảnh&#9;Zoom vào&#9;Mờ dần&#9;BOY'S DAY 2026&#10;2&#9;0:03&#9;0:07.5&#9;Video&#9;&#9;Cắt&#9;&#10;3&#9;00:00:07:15&#9;00:00:09:00&#9;Ảnh&#9;Lia trái&#9;Chớp trắng&#9;Cảm ơn bạn!"></textarea>
+      </div>
+      <div class="hint"><b>Bảng dựng theo đoạn</b> (như mục "Kịch bản dựng 60 giây"): cột <b>Timecode</b> (00:08–00:18), <b>Mạch dựng</b> (có "NGÀY 1" để biết lấy tư liệu ngày nào), <b>Thứ tự hình</b> (2 giây biển kho → 3 giây rõ mặt → …), <b>Text trên video</b>. Cảnh nói tới khách / gương mặt / chân dung lấy clip có mặt khách; cảnh biển, kho, logo, đoàn lấy tư liệu chung cùng ngày; "end card" là thẻ kết có logo. Chữ <b>[Tên hiển thị của khách]</b> được thay bằng tên khách.<br><br><b>Hoặc bảng đơn giản</b>, cột được hiểu: <b>Bắt đầu</b>, <b>Kết thúc</b> (hoặc <b>Thời lượng</b>) dạng 5 · 0:05 · 0:05.5 · 00:00:05:12 (giờ:phút:giây:frame, 30 fps) · 150f · <b>Loại</b>: Ảnh / Video / để trống (tự chọn) · <b>Hiệu ứng</b>: Zoom vào / Zoom ra / Lia trái / Lia phải / Tĩnh · <b>Chuyển cảnh</b>: Mờ dần / Cắt / Chớp trắng · <b>Chữ</b>: chữ hiện trên màn hình. Cột khác (Cảnh, Ghi chú…) được bỏ qua.</div>
+      <div class="row left"><button class="btn" id="tplCheck">Kiểm tra kịch bản</button><button class="btn primary" id="tplSave">Lưu mẫu</button></div>
+      <div class="log" id="tplLog" aria-live="polite"></div>
+      <div class="tplprev" id="tplPreview"></div>
+    </div>
+
+    <div class="section">
+      <h3>Dựng video cho từng khách</h3>
+      <p class="sub">AI lấy đúng ảnh, video có mặt từng người (đã gom nhóm) ghép theo kịch bản, cảnh chung lấy từ tư liệu cùng ngày. Ngày nào chưa có tư liệu thì tự bỏ qua, nên sau mỗi ngày quay chỉ cần nhập từ Drive rồi bấm dựng lại. Giữ tab mở trên màn hình trong lúc dựng (mỗi video mất bằng đúng độ dài của nó).</p>
+      <div class="hidden" id="batchWrap">
+        <div class="batchrow">
+          <div>
+            <div class="field" style="margin-top:0"><label for="batchTpl">Mẫu kịch bản</label><select id="batchTpl"></select></div>
+            <p class="sub" id="batchHint" style="margin-top:10px"></p>
+            <div class="row left"><button class="btn primary" id="batchAll">Dựng lần lượt tất cả</button><button class="btn danger hidden" id="batchStop">Dừng</button></div>
+            <div class="prog"><i id="batchBar"></i></div>
+            <div class="log" id="batchLog" aria-live="polite"></div>
+          </div>
+          <canvas id="batchCanvas" class="hidden"></canvas>
+        </div>
+        <div class="teamlist" id="batchList"></div>
+      </div>
+    </div>
+
+    <div class="section">
       <h3>Gom nhóm khuôn mặt</h3>
       <p class="sub">AI tự gom các khuôn mặt giống nhau thành từng người để khách chạm vào mặt mình là thấy ảnh. Việc này tự chạy sau mỗi lần thêm ảnh; bấm nút dưới nếu muốn chạy lại.</p>
       <div class="row left"><button class="btn" id="clusterBtn">Gom nhóm lại</button><button class="btn" id="rescanBtn">Quét lại khuôn mặt cho ảnh đã có</button><button class="btn danger hidden" id="stopRescan">Dừng</button></div>
@@ -442,6 +526,25 @@ footer button{color:var(--muted);text-decoration:underline;min-height:44px;paddi
       <p class="sub">Xoá toàn bộ ảnh, khuôn mặt và nhóm người đang có để bắt đầu album cho sự kiện khác. Logo và mật khẩu được giữ lại. Ảnh đã xoá không khôi phục được.</p>
       <div class="row left"><button class="btn danger" id="purgeBtn">Xoá hết ảnh, tạo album mới</button><span class="log" id="purgeLog" style="margin:0" aria-live="polite"></span></div>
     </div>
+  </div>
+</div>
+
+<!-- Dựng video cho khách -->
+<div class="modal hidden" id="editModal" role="dialog" aria-modal="true" aria-label="Dựng video">
+  <div class="sheet wide">
+    <button class="iconbtn x" data-close aria-label="Đóng"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+    <h2>Dựng video của bạn</h2>
+    <p class="sub">Chọn bài nhạc. AI đã tự xếp ảnh và đoạn video có bạn vào từng cảnh theo kịch bản.</p>
+    <div class="tplpick" id="tplPick"></div>
+    <div class="field"><label for="edName">Tên hiển thị trên video</label><input id="edName" placeholder="VD: Chị Lan – Đại lý Hà Nội" maxlength="60"></div>
+    <div class="edwrap">
+      <canvas id="edCanvas"></canvas>
+      <div class="scenes" id="edScenes"></div>
+    </div>
+    <div class="hidden" id="edPick"><p class="sub" id="edPickTitle" style="margin-top:14px"></p><div class="pickgrid" id="edPickGrid"></div></div>
+    <div class="prog"><i id="edBar"></i></div>
+    <div class="log" id="edLog" aria-live="polite"></div>
+    <div class="row"><button class="btn" id="edPlay">Xem trước</button><button class="btn primary" id="edExport">Xuất video</button></div>
   </div>
 </div>
 

@@ -22,6 +22,21 @@ Web album ảnh sự kiện kiểu Shotpik: khách tải lên 1 ảnh selfie, AI
 - Video nằm chung lưới với ảnh (có nhãn ▶ thời lượng), lọc nhanh bằng nút "Ảnh" / "Video".
 - Khi đang lọc theo khuôn mặt, mở video sẽ thấy các đoạn "Bạn xuất hiện: 0:03–0:12…", bấm để tua tới.
 
+**Thư mục Drive theo ngày / team**
+- Quản trị lưu danh sách thư mục Drive (tên + link, lưu riêng trong `admin.json`, khách không thấy link). Bấm "Cập nhật ảnh, video mới từ tất cả team" để lấy file mới; file đã có chỉ được gắn lại tên thư mục.
+- Thư mục con đầu tiên thành tab lọc cho khách ("Theo ngày:" nếu tên có "Ngày 1, Ngày 2…", không thì "Team chụp:").
+- Thư mục con tên có chữ "chung" / "COMMON" được coi là tư liệu chung (biển hiệu, kho, đoàn), dùng cho cảnh chung khi dựng video.
+
+**Dựng video theo kịch bản** (mỗi khách 1 video riêng)
+1. Quản trị → "Dựng video theo kịch bản": chọn file kịch bản Excel (bảng có cột Timecode / Mạch dựng / Thứ tự hình / Text trên video), chọn nhạc, bấm "Kiểm tra" để xem từng đoạn rồi "Lưu mẫu".
+2. Sau mỗi ngày quay: nhập từ Drive → AI quét mặt trong ảnh/video và gom nhóm từng người.
+3. Quản trị → "Dựng video cho từng khách": gõ tên hiển thị cho từng người, bấm "Dựng & tải" hoặc "Dựng lần lượt tất cả".
+- Cảnh nói tới khách / gương mặt / chân dung → lấy đoạn video có mặt đúng người đó, đúng ngày; thiếu thì dùng cảnh chung cùng ngày, không bao giờ lấy người khác.
+- Cảnh biển hiệu / kho / logo / đoàn → tư liệu chung cùng ngày (ưu tiên thư mục "chung", file không có người, tên file khớp mô tả).
+- Ngày chưa có tư liệu thì bỏ đoạn đó, video tự ngắn lại. `[Tên hiển thị của khách]` được thay bằng tên đã gõ; "end card" là thẻ kết nền navy có 2 logo của album.
+- Video được vẽ và ghi ngay trong trình duyệt (MP4 H.264 trên Chrome/Edge/Safari mới), mất đúng bằng độ dài video; phải giữ tab hiện trên màn hình.
+- Khách cũng tự dựng được: lọc mặt mình → "Dựng video" → chọn mẫu, gõ tên, xem trước, xuất video.
+
 ## Cấu trúc
 
 ```
@@ -31,6 +46,7 @@ public/app.js        Logic trang
 public/faces.js      Bộ AI khuôn mặt: tìm mặt + điểm mốc (face-api), nhận diện bằng SFace
 public/cluster.js    Gom nhóm khuôn mặt thành từng người
 public/video.js      Quét khuôn mặt trong video theo từng giây, nối thành đoạn xuất hiện
+public/editor.js     Đọc kịch bản, chọn cảnh cho từng khách, vẽ và ghi video (canvas + MediaRecorder)
 public/face-api.esm.js, public/model/ssd_*, face_landmark_68_*   Tìm vị trí mặt và điểm mốc (@vladmandic/face-api 1.7.15, MIT)
 public/model/sface.part0.bin + part1.bin   Mô hình nhận diện SFace của OpenCV Zoo (face_recognition_sface_2021dec.onnx, Apache 2.0),
                      cắt làm 2 phần vì Cloudflare giới hạn 25 MB mỗi file; SHA-256 bản gốc 0ba9fbfa…4e79
