@@ -95,7 +95,7 @@ img{max-width:100%}
 .chipbtn{flex:none;min-height:44px;padding:0 20px;border-radius:999px;background:#f3eef0;color:var(--ink);font-weight:500;font-size:15px;white-space:nowrap;max-width:280px;overflow:hidden;text-overflow:ellipsis;transition:background .2s,color .2s}
 .chipbtn:hover{background:var(--pink-100)}
 .chipbtn.on{background:var(--rose);color:#fff;font-weight:600}
-.filterbar{display:flex;align-items:center;gap:10px;padding:8px 12px;border-top:1px solid var(--line);background:var(--pink-50);font-size:14px;color:var(--ink-2)}
+.filterbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:8px 12px;border-top:1px solid var(--line);background:var(--pink-50);font-size:14px;color:var(--ink-2)}
 .filterbar img{width:36px;height:36px;border-radius:50%;object-fit:cover;border:2px solid #fff;box-shadow:0 0 0 1.5px var(--pink-400)}
 .filterbar b{color:var(--ink)}
 .filterbar .sp{flex:1}
@@ -227,6 +227,9 @@ footer button{color:var(--muted);text-decoration:underline;min-height:44px;paddi
 .pk.on{border-color:var(--rose)}
 .pk img{width:100%;height:100%;object-fit:cover;display:block}
 .pk span{position:absolute;left:4px;bottom:4px;background:rgba(24,14,18,.72);color:#fff;font-size:10px;padding:2px 6px;border-radius:999px}
+.teamitem small.rcok{display:block;color:var(--ok)}
+.teamitem small.rcok a{color:var(--rose);font-weight:600}
+#recapModal video{display:block;width:auto;max-width:100%;max-height:68vh;margin:14px auto 0;background:#000;border-radius:var(--r)}
 .segrow{padding:8px 10px;border-left:3px solid var(--pink-400);background:var(--pink-50);border-radius:0 var(--r-sm) var(--r-sm) 0}
 .segrow b{display:block;font-size:13px}
 .segrow small{display:block;font-size:12px;color:var(--ink-2);margin-top:2px}
@@ -325,7 +328,7 @@ footer button{color:var(--muted);text-decoration:underline;min-height:44px;paddi
     <div class="chips" id="chips"></div>
     <button class="sortsel" data-act="sort"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 4v16M7 20l-3-3M7 4l3 3M17 20V4M17 4l-3 3M17 20l3-3"/></svg>Sắp xếp: <b class="sortlbl">Cũ trước</b><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="width:14px;height:14px"><path d="M6 9l6 6 6-6"/></svg></button>
   </div>
-  <div class="filterbar hidden" id="selChip"><img id="selChipImg" alt=""><span><b id="selChipTxt">Ảnh của bạn</b> · <span id="nMine">0</span> ảnh</span><span class="sp"></span><button class="btn primary hidden" id="mkVideo">Dựng video</button><button class="btn" id="clearSel">Bỏ lọc</button></div>
+  <div class="filterbar hidden" id="selChip"><img id="selChipImg" alt=""><span><b id="selChipTxt">Ảnh của bạn</b> · <span id="nMine">0</span> ảnh</span><span class="sp"></span><button class="btn primary hidden" id="myRecap">▶ Video của bạn</button><button class="btn primary hidden" id="mkVideo">Dựng video</button><button class="btn" id="clearSel">Bỏ lọc</button></div>
 </div>
 
 <main>
@@ -485,10 +488,10 @@ footer button{color:var(--muted);text-decoration:underline;min-height:44px;paddi
       </div>
       <div class="field"><label for="tplMusic">Nhạc nền (mp3 / m4a)</label><input type="file" id="tplMusic" accept="audio/*,.mp3,.m4a"></div>
       <div class="field"><label for="tplFile">Kịch bản: chọn file Excel (.xlsx) hoặc copy cả bảng từ Excel / Google Sheet rồi dán vào ô bên dưới</label>
-        <input type="file" id="tplFile" accept=".xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt">
+        <div class="row left" style="margin-top:0"><button class="btn primary" id="tplPreset" type="button">Dùng kịch bản GO GLOBAL 60 giây</button><input type="file" id="tplFile" accept=".xlsx,.xlsm,.xls,.ods,.csv,.tsv,.txt"></div>
       </div>
       <div class="field"><label for="tplScript">Nội dung kịch bản</label>
-        <textarea id="tplScript" spellcheck="false" placeholder="Cảnh&#9;Bắt đầu&#9;Kết thúc&#9;Loại&#9;Hiệu ứng&#9;Chuyển cảnh&#9;Chữ&#10;1&#9;0:00&#9;0:03&#9;Ảnh&#9;Zoom vào&#9;Mờ dần&#9;BOY'S DAY 2026&#10;2&#9;0:03&#9;0:07.5&#9;Video&#9;&#9;Cắt&#9;&#10;3&#9;00:00:07:15&#9;00:00:09:00&#9;Ảnh&#9;Lia trái&#9;Chớp trắng&#9;Cảm ơn bạn!"></textarea>
+        <textarea id="tplScript" spellcheck="false" placeholder="Bấm &quot;Dùng kịch bản GO GLOBAL 60 giây&quot;, chọn file Excel ở trên, hoặc dán bảng kịch bản vào đây."></textarea>
       </div>
       <div class="hint"><b>Bảng dựng theo đoạn</b> (như mục "Kịch bản dựng 60 giây"): cột <b>Timecode</b> (00:08–00:18), <b>Mạch dựng</b> (có "NGÀY 1" để biết lấy tư liệu ngày nào), <b>Thứ tự hình</b> (2 giây biển kho → 3 giây rõ mặt → …), <b>Text trên video</b>. Cảnh nói tới khách / gương mặt / chân dung lấy clip có mặt khách; cảnh biển, kho, logo, đoàn lấy tư liệu chung cùng ngày; "end card" là thẻ kết có logo. Chữ <b>[Tên hiển thị của khách]</b> được thay bằng tên khách.<br><br><b>Hoặc bảng đơn giản</b>, cột được hiểu: <b>Bắt đầu</b>, <b>Kết thúc</b> (hoặc <b>Thời lượng</b>) dạng 5 · 0:05 · 0:05.5 · 00:00:05:12 (giờ:phút:giây:frame, 30 fps) · 150f · <b>Loại</b>: Ảnh / Video / để trống (tự chọn) · <b>Hiệu ứng</b>: Zoom vào / Zoom ra / Lia trái / Lia phải / Tĩnh · <b>Chuyển cảnh</b>: Mờ dần / Cắt / Chớp trắng · <b>Chữ</b>: chữ hiện trên màn hình. Cột khác (Cảnh, Ghi chú…) được bỏ qua.</div>
       <div class="row left"><button class="btn" id="tplCheck">Kiểm tra kịch bản</button><button class="btn primary" id="tplSave">Lưu mẫu</button></div>
@@ -498,12 +501,13 @@ footer button{color:var(--muted);text-decoration:underline;min-height:44px;paddi
 
     <div class="section">
       <h3>Dựng video cho từng khách</h3>
-      <p class="sub">AI lấy đúng ảnh, video có mặt từng người (đã gom nhóm) ghép theo kịch bản, cảnh chung lấy từ tư liệu cùng ngày. Ngày nào chưa có tư liệu thì tự bỏ qua, nên sau mỗi ngày quay chỉ cần nhập từ Drive rồi bấm dựng lại. Giữ tab mở trên màn hình trong lúc dựng (mỗi video mất bằng đúng độ dài của nó).</p>
+      <p class="sub">Video dựng xong được đăng lên web: khách chạm vào mặt mình (hoặc tìm bằng selfie) sẽ thấy nút "▶ Video của bạn" để xem, tải và chia sẻ. Dựng lại thì bản mới thay bản cũ. AI lấy đúng ảnh, video có mặt từng người (đã gom nhóm) ghép theo kịch bản, cảnh chung lấy từ tư liệu cùng ngày. Ngày nào chưa có tư liệu thì tự bỏ qua, nên sau mỗi ngày quay chỉ cần nhập từ Drive rồi bấm dựng lại. Giữ tab mở trên màn hình trong lúc dựng (mỗi video mất bằng đúng độ dài của nó).</p>
       <div class="hidden" id="batchWrap">
         <div class="batchrow">
           <div>
             <div class="field" style="margin-top:0"><label for="batchTpl">Mẫu kịch bản</label><select id="batchTpl"></select></div>
             <p class="sub" id="batchHint" style="margin-top:10px"></p>
+            <label class="chk"><input type="checkbox" id="batchDl"> Đồng thời tải file video về máy này</label>
             <div class="row left"><button class="btn primary" id="batchAll">Dựng lần lượt tất cả</button><button class="btn danger hidden" id="batchStop">Dừng</button></div>
             <div class="prog"><i id="batchBar"></i></div>
             <div class="log" id="batchLog" aria-live="polite"></div>
@@ -545,6 +549,16 @@ footer button{color:var(--muted);text-decoration:underline;min-height:44px;paddi
     <div class="prog"><i id="edBar"></i></div>
     <div class="log" id="edLog" aria-live="polite"></div>
     <div class="row"><button class="btn" id="edPlay">Xem trước</button><button class="btn primary" id="edExport">Xuất video</button></div>
+  </div>
+</div>
+
+<!-- Khách xem video recap -->
+<div class="modal hidden" id="recapModal" role="dialog" aria-modal="true" aria-label="Video của bạn">
+  <div class="sheet">
+    <button class="iconbtn x" data-close aria-label="Đóng"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg></button>
+    <h2 id="rcTitle">Video hành trình của bạn</h2>
+    <video id="rcVid" controls playsinline preload="metadata"></video>
+    <div class="row"><a class="btn primary" id="rcDl" href="#" download>Tải video</a><button class="btn" id="rcShare">Chia sẻ</button></div>
   </div>
 </div>
 

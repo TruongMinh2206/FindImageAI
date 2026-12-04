@@ -3,6 +3,7 @@ import { clusterFaces as runCluster } from './cluster.js';
 import { loadModels, scanFaces, toCanvas, FACE_VERSION } from './faces.js';
 import { scanVideo, openVideo, isVideoFile, videoExt, fmtTime, mergeSegs } from './video.js';
 import { parseScript, planVideo, Renderer, fmtT, canvasSize, pickMime, dayOf, WANT_NAME } from './editor.js';
+import { GO_GLOBAL_60 } from './kichban-go-global.js';
 const $ = s => document.querySelector(s);
 const ICON_DL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>';
 const ICON_SELFIE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="10" r="3"/><path d="M7 18c1-2.5 3-3.5 5-3.5s4 1 5 3.5"/></svg>';
@@ -48,11 +49,13 @@ async function loadIndex(){
   const d = await (await api('/api/index?t=' + Date.now())).json();
   S.info = d.info || {};
   S.people = d.people || [];
+  S.recaps = d.recaps || [];
   S.photos = (d.photos || []).map(p => ({...p, _f: p.v===FACE_VERSION ? (p.f||[]).map(decodeFace) : []}));   // vector của bộ AI cũ không dùng được
   S.photos.sort(byTime);
 }
 async function saveIndex(){
   const out = { v:FACE_VERSION, updatedAt: Date.now(), info: S.info, people: S.people,
+    recaps: (S.recaps||[]).map(({_f, ...rest}) => rest),
     photos: S.photos.map(({_f, ...rest}) => rest) };
   await api('/api/index', {method:'PUT', headers:{'content-type':'application/json'}, body: JSON.stringify(out)});
 }
@@ -190,7 +193,7 @@ function pickPerson(id){
   if(!descs.length){ toast('Không đọc được khuôn mặt mẫu của người này.'); return; }
   S.person=id; S.strict=true; S.selfie=descs; S.selfieUrl=fileUrl(x.av); S.sort='match'; S.addMode=false;
   recompute(); saveSelfie();
-  $('#peopleModal').classList.add('hidden'); showChip(); renderGrid(); toGrid();
+  $('#peopleModal').classList.add('hidden'); showChip(); renderGrid(); toGrid(); recapHint();
 }
 const hasFilter = () => !!S.selfie?.length;
 function categories(){
@@ -321,7 +324,9 @@ function restoreSelfie(){
 }
 function showChip(){
   const chip=$('#selChip'); chip.classList.toggle('hidden',!hasFilter()); if(!hasFilter()) return;
-  $('#mkVideo').classList.toggle('hidden',!(S.info.templates||[]).length);
+  const rv=myRecap();
+  $('#myRecap').classList.toggle('hidden',!rv);
+  $('#mkVideo').classList.toggle('hidden',!!rv || !(S.info.templates||[]).length);
   if(S.strict){ $('#selChipImg').src=S.selfieUrl||''; $('#selChipTxt').textContent='Ảnh rất giống khuôn mặt đã chọn'; }
   else { $('#selChipImg').src=S.selfieUrl||''; $('#selChipTxt').textContent='Ảnh khớp với selfie của bạn'; }
 }
@@ -375,7 +380,7 @@ async function runSelfie(file){
     S.addMode=false; S.person=null; S.strict=false; S.sort='match';
     msg.textContent='Đang so khớp với '+S.photos.length.toLocaleString('vi-VN')+' ảnh…';
     await new Promise(r=>setTimeout(r,300));
-    recompute(); saveSelfie(); showChip(); renderPeople(); s2.classList.add('done');
+    recompute(); saveSelfie(); showChip(); renderPeople(); s2.classList.add('done'); recapHint();
     const n=S.matches.size;
     if(n){ msg.textContent='Tìm thấy '; const em=document.createElement('em'); em.textContent=n+' ảnh'; msg.append(em,' có bạn');
       const s=document.createElement('small'); s.textContent=(S.selfie.length>1?`Đang dùng ${S.selfie.length} ảnh selfie. `:'')+(dets.length>1?'Ảnh có nhiều người, AI chọn khuôn mặt lớn nhất. ':'')+'Thiếu ảnh? Thêm selfie góc khác hoặc kéo thanh bên dưới.'; msg.appendChild(s); }
@@ -829,7 +834,7 @@ $('#purgeBtn').onclick=async()=>{
   S.busy=true; $('#purgeBtn').disabled=true;
   try{
     log.textContent='Đang xoá danh sách ảnh…';
-    S.photos=[]; S.people=[]; S.person=null; S.cat=null; S.matches.clear();
+    S.photos=[]; S.people=[]; S.recaps=[]; S.person=null; S.cat=null; S.matches.clear();
     S.info={logos:S.info.logos||[], brand:S.info.brand||'', templates:S.info.templates||[]};
     await saveIndex(); renderAll(); showChip();
     let total=0;
@@ -902,6 +907,7 @@ function checkScript(){
   return r;
 }
 $('#tplCheck').onclick=checkScript;
+$('#tplPreset').onclick=()=>{ $('#tplScript').value=GO_GLOBAL_60; if(!$('#tplName').value.trim()) $('#tplName').value='Recap GO GLOBAL 60 giây'; $('#tplRatio').value='9:16'; checkScript(); };
 // Chọn file Excel: đọc bằng SheetJS rồi dán cả sheet vào ô kịch bản (bộ đọc tự tìm bảng có cột Timecode)
 let xlsxLib=null;
 const loadXlsx=()=>xlsxLib||(xlsxLib=new Promise((ok,no)=>{ const s=document.createElement('script');
@@ -1082,7 +1088,14 @@ function renderBatch(){
     inp.onchange=()=>{ S.names={...(S.names||{}),[x.av]:inp.value.trim()}; saveTeams().catch(e=>toast('Không lưu được tên: '+e.message)); };
     const sm=document.createElement('small'); sm.textContent=`${nv} video · ${m.length-nv} ảnh`+(days.length?` · Ngày ${days.join(', ')}`:'');
     info.append(inp,sm);
-    const b=document.createElement('button'); b.className='btn'; b.textContent='Dựng & tải'; b.onclick=()=>runBatch([x]);
+    const rc=(S.recaps||[]).find(r=>r.av===x.av);
+    if(rc){   // đã có video trên web: xem lại / tải
+      const st=document.createElement('small'); st.className='rcok';
+      st.textContent=`✓ Đã có video ${fmtT(rc.dur||0)} · ${new Date(rc.at).toLocaleString('vi-VN',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})} · `;
+      const a=document.createElement('a'); a.href=fileUrl(rc.key); a.target='_blank'; a.rel='noopener'; a.textContent='Xem';
+      st.appendChild(a); info.appendChild(st);
+    }
+    const b=document.createElement('button'); b.className='btn'; b.textContent=rc?'Dựng lại':'Dựng'; b.onclick=()=>runBatch([x]);
     row.append(av,info,b); host.appendChild(row);
   }
 }
@@ -1099,7 +1112,14 @@ async function buildPerson(x, tpl, head){
     const blob=await r.play({record:true,onProgress:f=>$('#batchBar').style.width=(f*100)+'%'});
     if(!blob) return false;
     const ext=blob.type.includes('mp4')?'mp4':'webm';
-    saveBlob(blob,safeName(name||('Khach-'+x.id))+'_GO-GLOBAL_RECAP.'+ext);
+    if($('#batchDl').checked) saveBlob(blob,safeName(name||('Khach-'+x.id))+'_GO-GLOBAL_RECAP.'+ext);
+    const key='v/rc'+newId()+'.'+ext;
+    await putVideo(key,blob,f=>btLog(`${head}: đang đăng video lên web ${Math.round(f*100)}%`));
+    const old=(S.recaps||[]).filter(rc=>rc.av===x.av);
+    S.recaps=[...(S.recaps||[]).filter(rc=>rc.av!==x.av),
+      {key, av:x.av, f:personDescs(x).slice(0,6).map(encodeFace), name, dur:Math.round(plan.dur*10)/10, at:Date.now(), tpl:tpl.name, bytes:blob.size}];
+    try{ await saveIndex(); }catch(e){ S.recaps=S.recaps.filter(rc=>rc.key!==key).concat(old); api('/api/file/'+key,{method:'DELETE'}).catch(()=>{}); throw e; }
+    for(const rc of old) api('/api/file/'+rc.key,{method:'DELETE'}).catch(()=>{});
     return true;
   } finally { r.destroy(); BT.r=null; }
 }
@@ -1129,7 +1149,43 @@ document.addEventListener('visibilitychange',()=>{
 });
 // đóng / mở cửa sổ: khi đang xuất video thì không cho đóng
 const canClose=m=>!(m.id==='adminModal'&&(S.busy||BT.busy)) && !(m.id==='editModal'&&ED.exporting);
-function onModalClose(m){ if(m.id==='editModal'){ resetRenderer(); ED.busy=false; edButtons(); } }
+function onModalClose(m){
+  if(m.id==='editModal'){ resetRenderer(); ED.busy=false; edButtons(); }
+  if(m.id==='recapModal'){ const v=$('#rcVid'); v.pause(); v.removeAttribute('src'); v.load(); }
+}
+
+/* ---------------- khách xem video recap admin đã dựng cho mình ---------------- */
+const RECAP_T = 0.95;          // mặt đang lọc phải rất giống mặt của video recap mới hiện ra
+function myRecap(){
+  if(!S.selfie?.length || !S.recaps?.length) return null;
+  let best=null, bd=9;
+  for(const r of S.recaps){
+    r._f ||= (r.f||[]).map(decodeFace);
+    for(const f of r._f) for(const d of S.selfie){ const x=dist(d,f); if(x<bd){ bd=x; best=r; } }
+  }
+  return bd<=RECAP_T ? best : null;
+}
+function recapHint(){ if(myRecap()) toast('Bạn có video hành trình riêng. Bấm "▶ Video của bạn" để xem.',5000); }
+function openRecap(){
+  const r=myRecap(); if(!r) return;
+  const v=$('#rcVid'); v.src=fileUrl(r.key);
+  $('#rcTitle').textContent=r.name?`Video hành trình của ${r.name}`:'Video hành trình của bạn';
+  const dl=$('#rcDl'); dl.href='/api/file/'+r.key; dl.download=safeName(r.name||'video')+'_GO-GLOBAL.'+r.key.split('.').pop();
+  $('#recapModal').classList.remove('hidden');
+  v.play().catch(()=>{});
+}
+$('#myRecap').onclick=openRecap;
+$('#rcShare').onclick=async()=>{
+  const r=myRecap(); if(!r) return;
+  try{   // chia sẻ thẳng file video (điện thoại), không được thì chia sẻ link
+    const blob=await (await fetch('/api/file/'+r.key)).blob();
+    const file=new File([blob],safeName(r.name||'video')+'_GO-GLOBAL.'+r.key.split('.').pop(),{type:blob.type});
+    if(navigator.canShare?.({files:[file]})){ await navigator.share({files:[file],title:S.info.title||'Video hành trình'}); return; }
+  }catch(e){ if(e.name==='AbortError') return; }
+  const u=fileUrl(r.key), url=u.startsWith('http')?u:location.origin+u;
+  try{ if(navigator.share){ await navigator.share({url,title:'Video hành trình'}); return; } }catch(e){ if(e.name==='AbortError') return; }
+  try{ await navigator.clipboard.writeText(url); toast('Đã sao chép link video'); }catch(e){ toast(url,8000); }
+};
 
 /* ---------------- khởi động ---------------- */
 (async()=>{
