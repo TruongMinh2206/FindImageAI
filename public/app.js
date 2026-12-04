@@ -907,7 +907,7 @@ function renderTemplates(){
     del.onclick=async()=>{
       if(!await ask('Xoá mẫu này?',`Không dựng được video theo mẫu "${t.name}" nữa.`,'Xoá')) return;
       const old=S.info; S.info={...S.info,templates:(S.info.templates||[]).filter(x=>x.id!==t.id)};
-      try{ await saveIndex(); api('/api/file/'+t.music,{method:'DELETE'}).catch(()=>{}); }catch(e){ S.info=old; toast('Lỗi: '+e.message); }
+      try{ await saveIndex(); if(t.music) api('/api/file/'+t.music,{method:'DELETE'}).catch(()=>{}); }catch(e){ S.info=old; toast('Lỗi: '+e.message); }
       renderTemplates(); renderBatch(); showChip();
     };
     row.append(info,del); host.appendChild(row);
@@ -957,19 +957,18 @@ $('#tplSave').onclick=async()=>{
   const name=$('#tplName').value.trim(), file=$('#tplMusic').files[0], log=$('#tplLog');
   if(!name){ toast('Hãy đặt tên cho mẫu.'); return; }
   const r=checkScript(); if(r.errors.length || !r.scenes.length) return;
-  if(!file){ toast('Hãy chọn file nhạc cho mẫu này.'); return; }
-  const md=await audioDur(file);
-  if(!(md>0)){ log.textContent='Trình duyệt không đọc được file nhạc này. Hãy dùng mp3 hoặc m4a.'; return; }
-  const ext=((file.name.match(AUDIO_RE)||[])[1]||(/mp4|aac/.test(file.type)?'m4a':'mp3')).toLowerCase();
-  const id=newId(), key=`a/${id}.${ext}`, btn=$('#tplSave'); btn.disabled=true;
+  if(!file && !await ask('Lưu mẫu không có nhạc?','Chưa chọn file nhạc nên video dựng theo mẫu này sẽ không có tiếng. Muốn có nhạc thì bấm Huỷ, chọn file mp3 ở ô "Nhạc nền" rồi lưu lại.','Lưu không nhạc')) return;
+  let md=0;
+  if(file){ md=await audioDur(file); if(!(md>0)){ log.textContent='Trình duyệt không đọc được file nhạc này. Hãy dùng mp3 hoặc m4a.'; return; } }
+  const ext=file?((file.name.match(AUDIO_RE)||[])[1]||(/mp4|aac/.test(file.type)?'m4a':'mp3')).toLowerCase():'';
+  const id=newId(), key=file?`a/${id}.${ext}`:'', btn=$('#tplSave'); btn.disabled=true;
   try{
-    log.textContent='Đang tải nhạc lên…';
-    await api('/api/file/'+key,{method:'PUT',headers:{'content-type':file.type||'audio/mpeg'},body:file});
-    const tpl={id,name,ratio:$('#tplRatio').value,music:key,musicName:file.name,scenes:r.scenes,texts:r.texts,segs:r.segs,dur:r.dur};
+    if(file){ log.textContent='Đang tải nhạc lên…'; await api('/api/file/'+key,{method:'PUT',headers:{'content-type':file.type||'audio/mpeg'},body:file}); }
+    const tpl={id,name,ratio:$('#tplRatio').value,music:key,musicName:file?file.name:'không nhạc',scenes:r.scenes,texts:r.texts,segs:r.segs,dur:r.dur};
     const old=S.info; S.info={...S.info,templates:[...(S.info.templates||[]),tpl]};
-    try{ await saveIndex(); }catch(e){ S.info=old; api('/api/file/'+key,{method:'DELETE'}).catch(()=>{}); throw e; }
+    try{ await saveIndex(); }catch(e){ S.info=old; if(key) api('/api/file/'+key,{method:'DELETE'}).catch(()=>{}); throw e; }
     $('#tplName').value=''; $('#tplScript').value=''; $('#tplMusic').value=''; $('#tplPreview').textContent='';
-    log.textContent=`Đã lưu mẫu "${name}".`+(md<r.dur-0.5?` Lưu ý: nhạc chỉ dài ${fmtT(md)}, ngắn hơn kịch bản (${fmtT(r.dur)}), đoạn cuối sẽ không có nhạc.`:'');
+    log.textContent=`Đã lưu mẫu "${name}". Kéo xuống mục "Dựng video cho từng khách" để dựng.`+(file&&md<r.dur-0.5?` Lưu ý: nhạc chỉ dài ${fmtT(md)}, ngắn hơn kịch bản (${fmtT(r.dur)}), đoạn cuối sẽ không có nhạc.`:'');
     renderTemplates(); renderBatch(); showChip();
   }catch(e){ log.textContent='Không lưu được: '+e.message; }
   btn.disabled=false;
@@ -1097,7 +1096,23 @@ function renderBatch(){
   const sel=$('#batchTpl'), tpls=S.info.templates||[], keep=sel.value; sel.textContent='';
   for(const t of tpls){ const o=document.createElement('option'); o.value=t.id; o.textContent=`${t.name} · ${fmtT(t.dur)}`; sel.appendChild(o); }
   if(tpls.some(t=>t.id===keep)) sel.value=keep;
-  $('#batchWrap').classList.toggle('hidden',!tpls.length);
+  const nPeople=S.people.length;
+  $('#batchWrap').classList.toggle('hidden',!tpls.length || !nPeople);
+  const st=$('#batchSteps'); st.textContent='';
+  const step=(ok,title,detail,btnLabel,fn)=>{
+    const d=document.createElement('div'); d.className='bstep'+(ok?' ok':'');
+    const b=document.createElement('b'); b.textContent=(ok?'✓ ':'○ ')+title;
+    const sm=document.createElement('small'); sm.textContent=detail; d.append(b,sm);
+    if(!ok && btnLabel){ const x=document.createElement('button'); x.className='btn'; x.textContent=btnLabel; x.onclick=fn; d.appendChild(x); }
+    st.appendChild(d);
+  };
+  step(tpls.length>0,'Bước 1 · Có mẫu kịch bản',
+    tpls.length?`${tpls.length} mẫu: ${tpls.map(t=>t.name).join(', ')}`:'Ở mục "Dựng video theo kịch bản" phía trên: bấm "Dùng kịch bản GO GLOBAL 60 giây", chọn nhạc, bấm "Lưu mẫu".',
+    'Lên mục tạo mẫu',()=>{ $('#tplPreset').scrollIntoView({behavior:'smooth',block:'center'}); });
+  step(nPeople>0,'Bước 2 · AI đã gom nhóm khuôn mặt',
+    nPeople?`${nPeople} người.`:(S.photos.length?'Album có ảnh/video nhưng chưa gom nhóm (hoặc chưa ai xuất hiện từ 2 ảnh/video trở lên).':'Album chưa có ảnh/video. Nhập từ Drive ở mục "Thêm ảnh & video".'),
+    S.photos.length?'Gom nhóm ngay':'',()=>$('#clusterBtn').click());
+  st.classList.toggle('hidden',tpls.length>0 && nPeople>0);
   const host=$('#batchList'); host.textContent='';
   const counts=personCounts();
   const people=S.people.filter(x=>(counts.get(x.id)||0)>=1).sort((a,b)=>(counts.get(b.id)||0)-(counts.get(a.id)||0));

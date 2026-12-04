@@ -230,6 +230,13 @@ footer button{color:var(--muted);text-decoration:underline;min-height:44px;paddi
 .teamitem small.rcok{display:block;color:var(--ok)}
 .teamitem small.rcok a{color:var(--rose);font-weight:600}
 #recapModal video{display:block;width:auto;max-width:100%;max-height:68vh;margin:14px auto 0;background:#000;border-radius:var(--r)}
+.bsteps{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.bstep{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:10px 12px;border:1px dashed var(--pink-400);border-radius:var(--r-sm);background:var(--pink-50)}
+.bstep.ok{border-style:solid;border-color:var(--line);background:#fff}
+.bstep b{font-size:14px}
+.bstep.ok b{color:var(--ok)}
+.bstep small{flex:1 1 100%;font-size:13px;color:var(--ink-2)}
+.bstep .btn{min-height:36px;padding:0 14px;font-size:13px}
 .segrow{padding:8px 10px;border-left:3px solid var(--pink-400);background:var(--pink-50);border-radius:0 var(--r-sm) var(--r-sm) 0}
 .segrow b{display:block;font-size:13px}
 .segrow small{display:block;font-size:12px;color:var(--ink-2);margin-top:2px}
@@ -507,6 +514,7 @@ footer button{color:var(--muted);text-decoration:underline;min-height:44px;paddi
     <div class="section">
       <h3>Dựng video cho từng khách</h3>
       <p class="sub">Video dựng xong được đăng lên web: khách chạm vào mặt mình (hoặc tìm bằng selfie) sẽ thấy nút "▶ Video của bạn" để xem, tải và chia sẻ. Dựng lại thì bản mới thay bản cũ. AI lấy đúng ảnh, video có mặt từng người (đã gom nhóm) ghép theo kịch bản, cảnh chung lấy từ tư liệu cùng ngày. Ngày nào chưa có tư liệu thì tự bỏ qua, nên sau mỗi ngày quay chỉ cần nhập từ Drive rồi bấm dựng lại. Giữ tab mở trên màn hình trong lúc dựng (mỗi video mất bằng đúng độ dài của nó).</p>
+      <div class="bsteps" id="batchSteps"></div>
       <div class="hidden" id="batchWrap">
         <div class="batchrow">
           <div>
