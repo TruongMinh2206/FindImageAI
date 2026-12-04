@@ -656,10 +656,14 @@ function applyVideoScan(rec, s){
     g:s.faces.map(()=>0), ts:s.faces.map(x=>x.ts), ft:s.faces.map(x=>x.ft), v:FACE_VERSION });
   return rec;
 }
+// Khoảng cách giữa 2 khung hình được quét trong video (giây); nhớ lựa chọn trên máy quản trị
+const vidStep = () => +$('#vidStep').value || 1;
+try{ const v=localStorage.getItem('album.vidStep'); if(v) $('#vidStep').value=v; }catch(e){}
+$('#vidStep').onchange=()=>{ try{ localStorage.setItem('album.vidStep',$('#vidStep').value); }catch(e){} };
 async function addVideo(src, blob, onMsg){
   onMsg('đang quét khuôn mặt…');
   // video: quét nhanh (không chia ô) vì quét kỹ mỗi giây sẽ rất lâu; mặt trong clip thường đủ to
-  const s=await scanVideo(blob,{deep:false,shouldStop:()=>S.stop,onProgress:(k,n)=>onMsg(`quét khung hình ${k}/${n}`)});
+  const s=await scanVideo(blob,{deep:false,step:vidStep(),shouldStop:()=>S.stop,onProgress:(k,n)=>onMsg(`quét khung hình ${k}/${n}`)});
   const id=newId(), ext=videoExt(src.name,src.mime||blob.type);
   const big=await canvasBlob(toCanvas(s.poster,2048),.86), thC=toCanvas(s.poster,720), th=await canvasBlob(thC,.8);
   const rec=applyVideoScan({ id, t:'v', ext, name:src.name, osize:src.size, w:thC.width, h:thC.height,
@@ -806,7 +810,7 @@ $('#rescanBtn').onclick=async()=>{
       try{
         if(isVid(p)){
           const blob=await (await api('/api/file/'+vidKey(p))).blob();
-          applyVideoScan(p, await scanVideo(blob,{shouldStop:()=>S.stop})); p._f=p.f.map(decodeFace);
+          applyVideoScan(p, await scanVideo(blob,{step:vidStep(),shouldStop:()=>S.stop})); p._f=p.f.map(decodeFace);
         } else {
           const bmp=await createImageBitmap(await (await fetch('/api/file/p/'+p.id+'.jpg')).blob());
           const res=await scanFaces(bmp,true); bmp.close?.();

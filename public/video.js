@@ -1,11 +1,11 @@
 // Video trong album: quét khuôn mặt theo từng giây, ghi lại đoạn thời gian mỗi người xuất hiện.
-//  - Mỗi VID_STEP giây lấy 1 khung hình, tìm mặt bằng cùng bộ AI với ảnh (faces.js).
+//  - Mỗi `step` giây (mặc định VID_STEP) lấy 1 khung hình, tìm mặt bằng cùng bộ AI với ảnh (faces.js).
 //  - Mặt giống nhau giữa các khung hình được nối thành 1 "vệt" (track): giữ vector của khung rõ nhất
 //    và danh sách đoạn [giây bắt đầu, giây kết thúc] người đó có mặt.
 //  - Mỗi vệt được lưu như 1 khuôn mặt của ảnh thường (f/b/q), nên tìm bằng selfie và gom nhóm chạy y như ảnh.
 import { scanFaces } from './faces.js';
 
-export const VID_STEP = 1;            // giây giữa 2 khung hình được quét
+export const VID_STEP = 1;            // giây giữa 2 khung hình được quét (quản trị chọn được 1 hoặc 2 giây)
 export const VID_MAX = 1920;          // cạnh dài tối đa của khung hình khi quét
 const TRACK_T = 0.8;                  // 2 mặt trong cùng video gần hơn mức này = cùng một người
 export const VID_RE = /\.(mp4|m4v|mov|webm)$/i;
@@ -48,11 +48,11 @@ export async function openVideo(src) {
 }
 
 // Quét toàn bộ video. Trả về {dur, poster: canvas, faces: [{d, b, q, ft, ts:[[s,e],...]}]}
-export async function scanVideo(blob, { deep = false, onProgress, shouldStop } = {}) {
+export async function scanVideo(blob, { deep = false, step = VID_STEP, onProgress, shouldStop } = {}) {
   const vid = await openVideo(blob);
   try {
     const dur = vid.dur, times = [];
-    for (let t = Math.min(0.3, dur / 2); t < dur; t += VID_STEP) times.push(t);
+    for (let t = Math.min(0.3, dur / 2); t < dur; t += step) times.push(t);
     const tracks = []; let poster = null, posterScore = -1;
     for (let k = 0; k < times.length; k++) {
       if (shouldStop?.()) throw new Error('Đã dừng');
@@ -63,7 +63,7 @@ export async function scanVideo(blob, { deep = false, onProgress, shouldStop } =
       // khung có nhiều mặt to nhất làm ảnh đại diện cho video
       const score = res.reduce((s, r) => s + Math.min(r.q, 300), 0) + (k ? 0 : 1);
       if (score > posterScore) { poster = c; posterScore = score; }
-      const used = new Set(), end = r1(Math.min(dur, t + VID_STEP));
+      const used = new Set(), end = r1(Math.min(dur, t + step));
       for (const r of res) {
         let best = -1, bd = TRACK_T;
         tracks.forEach((tr, i) => { if (used.has(i)) return; const d = dist(r.d, tr.d); if (d < bd) { bd = d; best = i; } });

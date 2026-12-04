@@ -459,7 +459,12 @@ footer button{color:var(--muted);text-decoration:underline;min-height:44px;paddi
         <div class="row left" style="margin-top:10px"><button class="btn primary hidden" id="driveBtn">Cập nhật ảnh, video mới từ tất cả team</button></div>
       </div>
       <div class="row left" style="margin-top:10px;gap:18px">
-        <label class="chk"><input type="checkbox" id="deepChk" checked> Quét kỹ mặt nhỏ (chậm hơn 3–4 lần)</label>
+        <label class="chk"><input type="checkbox" id="deepChk" checked> Quét kỹ mặt nhỏ trong ảnh (chậm hơn 3–4 lần)</label>
+        <label class="chk">Quét video:
+          <select id="vidStep" style="min-height:32px;border:1px solid var(--line);border-radius:8px;padding:2px 6px;background:#fff">
+            <option value="2" selected>mỗi 2 giây (nhanh gấp đôi)</option>
+            <option value="1">mỗi giây (kỹ hơn, bắt cả người lướt qua nhanh)</option>
+          </select></label>
         <label class="chk"><input type="checkbox" id="origChk"> Lấy ảnh gốc từ Drive (nét nhất, chậm hơn nhiều)</label>
       </div>
       <div class="hint hidden" id="driveHint">Chưa đặt <b>GOOGLE_API_KEY</b> trên Cloudflare nên chưa nhập từ Drive được. Xem hướng dẫn trong README.</div>
