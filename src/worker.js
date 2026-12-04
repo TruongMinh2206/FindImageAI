@@ -174,7 +174,7 @@ export default {
     }
 
     // Nhập ảnh từ Google Drive (chỉ quản trị)
-    if (path.startsWith('/api/drive/') && method === 'GET') {
+    if (path.startsWith('/api/drive/') && (method === 'GET' || (method === 'POST' && path === '/api/drive/copy'))) {
       if (!isAdmin(req, env)) return json({ error: 'Sai mật khẩu' }, 401);
       const key = env.GOOGLE_API_KEY;
       const apiBase = env.DRIVE_API_BASE || 'https://www.googleapis.com/drive/v3';
@@ -206,6 +206,25 @@ export default {
           folders: all.filter(f => f.mimeType === 'application/vnd.google-apps.folder').map(f => ({ id: f.id, name: f.name })),
           next: d.nextPageToken || null,
         });
+      }
+
+      // Chép video từ Drive thẳng sang R2 ngay trên Cloudflare (không đi qua mạng của máy quản trị)
+      if (path === '/api/drive/copy') {
+        if (!key) return json({ error: 'Chưa đặt GOOGLE_API_KEY trên Cloudflare.' }, 400);
+        const id = url.searchParams.get('id') || '', dest = url.searchParams.get('key') || '';
+        if (!DRIVE_ID_RE.test(id)) return json({ error: 'Mã file không hợp lệ' }, 400);
+        if (!FILE_RE.test(dest) || !dest.startsWith('v/')) return json({ error: 'Tên file không hợp lệ' }, 400);
+        const r = await fetch(`${apiBase}/files/${id}?alt=media&supportsAllDrives=true&key=${key}`);
+        const ct = r.headers.get('content-type') || '', len = +r.headers.get('content-length') || 0;
+        if (!r.ok || /json|html|text\//.test(ct)) {                // Drive báo lỗi bằng JSON / trang HTML
+          let msg = '';
+          try { msg = (await r.json()).error?.message || ''; } catch (e) {}
+          return json({ error: `Không lấy được video từ Drive (${r.status}). ${msg}`.trim() }, 502);
+        }
+        // R2 cần biết trước dung lượng khi ghi dạng luồng; Drive thường có sẵn content-length
+        const body = len ? r.body : await r.arrayBuffer();
+        const obj = await env.BUCKET.put(dest, body, { httpMetadata: FILE_META(dest) });
+        return json({ ok: true, key: dest, size: obj?.size || len });
       }
 
       // Video gốc từ Drive (cần GOOGLE_API_KEY)

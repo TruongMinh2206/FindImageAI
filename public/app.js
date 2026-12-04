@@ -17,7 +17,8 @@ const MAX_SELFIES = 3;
 // Ngưỡng khoảng cách giữa 2 vector SFace: cùng người thường < 0.9, khác người thường > 1.2
 const T_VERY = 0.90, T_LIKE = 1.03, T_DEFAULT = 1.03;
 const STRICT_T = T_VERY;      // bấm vào một người: chỉ lấy ảnh "Rất giống"           // số ảnh tối đa cho 1 lần tải zip
-const PART = 20*1048576;      // video lớn hơn mức này được tải lên R2 theo từng phần
+const PART = 8*1048576;       // video lớn hơn mức này được tải lên R2 theo từng phần (R2 cần mỗi phần ≥ 5 MB)
+const PART_PARALLEL = 4;      // số phần gửi cùng lúc
 
 /* ---------------- state ---------------- */
 const S = {
@@ -631,7 +632,7 @@ async function importDrive(teams){
     if(!files.length){ log.textContent='Không thấy ảnh, video nào. Kiểm tra thư mục đã để "Bất kỳ ai có đường liên kết" chưa.'; return; }
     btns.forEach(b=>b.disabled=false); const orig=$('#origChk').checked;
     await ingest(files.map(f=>{ const vid=isVideoFile(f);
-      return {name:f.name,size:+f.size||0,taken:Date.parse(f.modifiedTime)||0,cat:f.cat,cm:f.cm,vid,mime:f.mimeType,
+      return {name:f.name,size:+f.size||0,taken:Date.parse(f.modifiedTime)||0,cat:f.cat,cm:f.cm,vid,mime:f.mimeType,driveId:f.id,
         blob:async()=>await (await api(vid?'/api/drive/vid?id='+f.id:'/api/drive/img?id='+f.id+(orig?'&orig=1':''))).blob()}; }));
   }catch(e){ log.textContent='Không đọc được Drive: '+e.message; }
   finally{ btns.forEach(b=>b.disabled=false); renderTeams(); }
@@ -672,19 +673,36 @@ async function addVideo(src, blob, onMsg){
   await putJpg('p/'+id+'.jpg',big); await putJpg('t/'+id+'.jpg',th);
   return rec;
 }
+async function addVideoDrive(src, onMsg){
+  const id=newId(), ext=videoExt(src.name,src.mime), key='v/'+id+'.'+ext;
+  onMsg(`đang chép từ Drive sang kho lưu trữ (${Math.max(1,Math.round(src.size/1048576))} MB)…`);
+  let size;
+  try{ size=(await (await api(`/api/drive/copy?id=${encodeURIComponent(src.driveId)}&key=${encodeURIComponent(key)}`,{method:'POST'})).json()).size; }
+  catch(e){ if(e.status===401) throw e; console.warn('Không chép thẳng được, chuyển sang tải qua máy', e); return null; }
+  try{
+    const s=await scanVideo('/api/file/'+key,{deep:false,step:vidStep(),shouldStop:()=>S.stop,onProgress:(k,n)=>onMsg(`quét khung hình ${k}/${n}`)});
+    const big=await canvasBlob(toCanvas(s.poster,2048),.86), thC=toCanvas(s.poster,720), th=await canvasBlob(thC,.8);
+    const rec=applyVideoScan({ id, t:'v', ext, name:src.name, osize:src.size, w:thC.width, h:thC.height,
+      bytes:(size||src.size)+big.size+th.size, at:Date.now(), taken:src.taken||0 }, s);
+    await putJpg('p/'+id+'.jpg',big); await putJpg('t/'+id+'.jpg',th);
+    return rec;
+  }catch(e){ api('/api/file/'+key,{method:'DELETE'}).catch(()=>{}); throw e; }
+}
 async function putVideo(key, blob, onPct){
   const type=blob.type||'video/mp4';
   if(blob.size<=PART){ await api('/api/file/'+key,{method:'PUT',headers:{'content-type':type},body:blob}); onPct?.(1); return; }
   const {uploadId}=await (await api('/api/mpu/create?key='+encodeURIComponent(key),{method:'POST'})).json();
   const q='key='+encodeURIComponent(key)+'&uploadId='+encodeURIComponent(uploadId);
   try{
-    const n=Math.ceil(blob.size/PART), parts=[];
-    for(let i=0;i<n;i++){
-      let r, tries=0;
-      for(;;){ try{ r=await api(`/api/mpu/part?${q}&n=${i+1}`,{method:'PUT',body:blob.slice(i*PART,(i+1)*PART)}); break; }
-        catch(e){ if(++tries>=3 || e.status===401) throw e; await new Promise(ok=>setTimeout(ok,1500*tries)); } }
-      parts.push(await r.json()); onPct?.((i+1)/n);
-    }
+    const n=Math.ceil(blob.size/PART), parts=new Array(n); let next=0, sent=0;
+    const sendPart=async i=>{
+      for(let tries=0;;){
+        try{ parts[i]=await (await api(`/api/mpu/part?${q}&n=${i+1}`,{method:'PUT',body:blob.slice(i*PART,(i+1)*PART)})).json(); break; }
+        catch(e){ if(++tries>=3 || e.status===401) throw e; await new Promise(ok=>setTimeout(ok,1500*tries)); }
+      }
+      onPct?.(++sent/n);
+    };
+    await Promise.all(Array.from({length:Math.min(PART_PARALLEL,n)},async()=>{ while(next<n) await sendPart(next++); }));
     await api('/api/mpu/complete?'+q,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({parts})});
   }catch(e){ api('/api/mpu/abort?'+q,{method:'POST'}).catch(()=>{}); throw e; }
 }
@@ -706,15 +724,16 @@ async function ingest(sources){
   let done=0, faces=0, fails=0, pending=0, lastErr=''; const t0=Date.now(), deep=$('#deepChk').checked;
   try{ await loadModels(t=>log.textContent=t); }
   catch(e){ log.textContent='Không tải được mô hình AI: '+e.message; S.busy=false; $('#stopUpload').classList.add('hidden'); return; }
-  const blobs=[]; const getBlob=i=>{ if(i>=todo.length) return null; if(!blobs[i]){ blobs[i]=todo[i].blob(); blobs[i].catch(()=>{}); } return blobs[i]; };
+  const direct = src => src.vid && src.driveId;              // video Drive: máy chủ chép thẳng, không tải về máy
+  const blobs=[]; const getBlob=i=>{ if(i>=todo.length || direct(todo[i])) return null; if(!blobs[i]){ blobs[i]=todo[i].blob(); blobs[i].catch(()=>{}); } return blobs[i]; };
   for(let i=0;i<todo.length;i++){
     if(S.stop) break;
     const src=todo[i];
     try{
       const bp=getBlob(i); getBlob(i+1); getBlob(i+2);          // tải trước 2 ảnh kế tiếp
-      const blob=await bp; blobs[i]=null;
-      const head=`${done+1}/${todo.length}`;
-      const rec=src.vid ? await addVideo(src,blob,t=>log.textContent=`Video ${head} (${src.name}): ${t}`) : await addPhoto(src,blob,deep);
+      const head=`${done+1}/${todo.length}`, vmsg=t=>log.textContent=`Video ${head} (${src.name}): ${t}`;
+      let rec=direct(src) ? await addVideoDrive(src,vmsg) : null;
+      if(!rec){ const blob=await (bp||src.blob()); blobs[i]=null; rec=src.vid ? await addVideo(src,blob,vmsg) : await addPhoto(src,blob,deep); }
       if(src.cat) rec.c=src.cat;
       if(src.cm) rec.cm=1;
       rec._f=rec.f.map(decodeFace);
