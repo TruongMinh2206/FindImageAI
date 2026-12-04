@@ -194,7 +194,8 @@ function pickPerson(id){
   if(!descs.length){ toast('Không đọc được khuôn mặt mẫu của người này.'); return; }
   S.person=id; S.strict=true; S.selfie=descs; S.selfieUrl=fileUrl(x.av); S.sort='match'; S.addMode=false;
   recompute(); saveSelfie();
-  $('#peopleModal').classList.add('hidden'); showChip(); renderGrid(); toGrid(); recapHint();
+  $('#peopleModal').classList.add('hidden'); showChip(); renderGrid(); toGrid();
+  if(S.wantVideo){ S.wantVideo=false; openMyVideo(); } else recapHint();
 }
 const hasFilter = () => !!S.selfie?.length;
 function categories(){
@@ -276,7 +277,8 @@ function renderStats(){
   $('#sPeople').textContent=S.people.length.toLocaleString('vi-VN');
   $('#sSize').textContent=(S.photos.reduce((s,p)=>s+(p.bytes||0),0)/1073741824).toFixed(2)+' GB';
 }
-function renderAll(){ renderInfo(); renderPeople(); renderChips(); renderGrid(); renderStats(); if(S.canEdit && !BT.busy) renderBatch(); }
+function renderAll(){ renderInfo(); renderPeople(); renderChips(); renderGrid(); renderStats(); renderVideoBtn(); if(S.canEdit && !BT.busy) renderBatch(); }
+function renderVideoBtn(){ document.querySelectorAll('[data-act=myvideo]').forEach(b=>b.classList.remove('hidden')); }   // luôn hiện để khách biết chỗ xem video của mình
 
 /* ---------------- thanh công cụ ---------------- */
 $('#viewAllBtn').onclick=toGrid;
@@ -381,7 +383,8 @@ async function runSelfie(file){
     S.addMode=false; S.person=null; S.strict=false; S.sort='match';
     msg.textContent='Đang so khớp với '+S.photos.length.toLocaleString('vi-VN')+' ảnh…';
     await new Promise(r=>setTimeout(r,300));
-    recompute(); saveSelfie(); showChip(); renderPeople(); s2.classList.add('done'); recapHint();
+    recompute(); saveSelfie(); showChip(); renderPeople(); s2.classList.add('done');
+    if(S.wantVideo && S.matches.size){ S.wantVideo=false; $('#faceModal').classList.add('hidden'); openMyVideo(); } else recapHint();
     const n=S.matches.size;
     if(n){ msg.textContent='Tìm thấy '; const em=document.createElement('em'); em.textContent=n+' ảnh'; msg.append(em,' có bạn');
       const s=document.createElement('small'); s.textContent=(S.selfie.length>1?`Đang dùng ${S.selfie.length} ảnh selfie. `:'')+(dets.length>1?'Ảnh có nhiều người, AI chọn khuôn mặt lớn nhất. ':'')+'Thiếu ảnh? Thêm selfie góc khác hoặc kéo thanh bên dưới.'; msg.appendChild(s); }
@@ -1188,6 +1191,7 @@ document.addEventListener('visibilitychange',()=>{
 // đóng / mở cửa sổ: khi đang xuất video thì không cho đóng
 const canClose=m=>!(m.id==='adminModal'&&(S.busy||BT.busy)) && !(m.id==='editModal'&&ED.exporting);
 function onModalClose(m){
+  if(m.id==='peopleModal'||m.id==='faceModal') S.wantVideo=false;
   if(m.id==='editModal'){ resetRenderer(); ED.busy=false; edButtons(); }
   if(m.id==='recapModal'){ const v=$('#rcVid'); v.pause(); v.removeAttribute('src'); v.load(); }
 }
@@ -1213,6 +1217,13 @@ function openRecap(){
   v.play().catch(()=>{});
 }
 $('#myRecap').onclick=openRecap;
+// Nút "Video của tôi": đã chọn mặt thì mở video recap (nếu admin đã dựng) hoặc trình tự dựng; chưa chọn thì mời chọn mặt trước
+function openMyVideo(){ if(myRecap()) openRecap(); else if((S.info.templates||[]).length) openEditor(); else toast('Ban tổ chức chưa dựng video cho bạn. Hãy quay lại sau nhé.',5000); }
+onAct('myvideo',()=>{
+  if(hasFilter()){ openMyVideo(); return; }
+  S.wantVideo=true; openPeople();
+  toast('Chạm vào khuôn mặt của bạn (hoặc tìm bằng ảnh selfie) để xem video của bạn.',6000);
+});
 $('#rcShare').onclick=async()=>{
   const r=myRecap(); if(!r) return;
   try{   // chia sẻ thẳng file video (điện thoại), không được thì chia sẻ link
