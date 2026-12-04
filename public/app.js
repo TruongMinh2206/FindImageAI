@@ -665,16 +665,46 @@ const vidStep = () => +$('#vidStep').value || 1;
 try{ const v=localStorage.getItem('album.vidStep'); if(v) $('#vidStep').value=v; }catch(e){}
 $('#vidStep').onchange=()=>{ try{ localStorage.setItem('album.vidStep',$('#vidStep').value); }catch(e){} };
 async function addVideo(src, blob, onMsg){
-  onMsg('đang quét khuôn mặt…');
-  // video: quét nhanh (không chia ô) vì quét kỹ mỗi giây sẽ rất lâu; mặt trong clip thường đủ to
-  const s=await scanVideo(blob,{deep:false,step:vidStep(),shouldStop:()=>S.stop,onProgress:(k,n)=>onMsg(`quét khung hình ${k}/${n}`)});
-  const id=newId(), ext=videoExt(src.name,src.mime||blob.type);
+  const id=newId(), ext=videoExt(src.name,src.mime||blob.type), key='v/'+id+'.'+ext;
+  // tải lên ngay từ đầu, chạy song song với lúc AI quét mặt (mạng tải lên thường là khâu chậm nhất)
+  let scanTxt='đang quét khuôn mặt…', upTxt='bắt đầu tải lên…';
+  const show=()=>onMsg(`${scanTxt} · ${upTxt}`);
+  const ctl={xhrs:new Set(), aborted:false};
+  const up=putVideo(key, blob, i=>{ upTxt=upText(i); show(); }, ctl); up.catch(()=>{});
+  show();
+  let s;
+  try{
+    // video: quét nhanh (không chia ô); mặt trong clip thường đủ to
+    s=await scanVideo(blob,{deep:false,step:vidStep(),shouldStop:()=>S.stop,onProgress:(k,n)=>{ scanTxt=`quét khung hình ${k}/${n}`; show(); }});
+  }catch(e){ ctl.aborted=true; ctl.xhrs.forEach(x=>x.abort()); up.then(()=>api('/api/file/'+key,{method:'DELETE'}),()=>{}).catch(()=>{}); throw e; }
+  scanTxt='quét xong'; show();
   const big=await canvasBlob(toCanvas(s.poster,2048),.86), thC=toCanvas(s.poster,720), th=await canvasBlob(thC,.8);
   const rec=applyVideoScan({ id, t:'v', ext, name:src.name, osize:src.size, w:thC.width, h:thC.height,
     bytes:blob.size+big.size+th.size, at:Date.now(), taken:src.taken||0 }, s);
-  await putVideo(vidKey(rec), blob, f=>onMsg(`đang tải lên ${Math.round(f*100)}% (${(blob.size/1048576).toFixed(0)} MB)`));
+  await up;
   await putJpg('p/'+id+'.jpg',big); await putJpg('t/'+id+'.jpg',th);
   return rec;
+}
+const MB = n => (n/1048576).toFixed(n<10485760?1:0);
+const fmtSec = t => t>90 ? Math.round(t/60)+' phút' : Math.max(1,Math.round(t))+' giây';
+const upText = ({sent,total,bps}) => sent>=total ? `đã tải lên ${MB(total)} MB` :
+  `đang tải lên ${Math.floor(sent/total*100)}% (${MB(sent)}/${MB(total)} MB${bps>0?` · ${MB(bps)} MB/s · còn khoảng ${fmtSec((total-sent)/bps)}`:''})`;
+// PUT có báo tiến độ từng byte (fetch không có), tự gắn mật khẩu quản trị
+function xhrPut(url, body, {type, onBytes, ctl}={}){
+  return new Promise((ok,no)=>{
+    if(ctl?.aborted) return no(new Error('Đã huỷ'));
+    const x=new XMLHttpRequest(); x.open('PUT',url);
+    if(S.pw) x.setRequestHeader('authorization','Bearer '+S.pw);
+    if(type) x.setRequestHeader('content-type',type);
+    x.upload.onprogress=e=>onBytes?.(e.loaded);
+    x.onload=()=>{ ctl?.xhrs.delete(x);
+      if(x.status>=200 && x.status<300){ try{ ok(JSON.parse(x.responseText||'{}')); }catch(e){ ok({}); } return; }
+      let msg='Lỗi '+x.status; try{ msg=JSON.parse(x.responseText).error||msg; }catch(e){}
+      const err=new Error(msg); err.status=x.status; no(err); };
+    x.onerror=()=>{ ctl?.xhrs.delete(x); no(new Error('Mất kết nối khi tải lên')); };
+    x.onabort=()=>{ ctl?.xhrs.delete(x); no(new Error('Đã huỷ')); };
+    ctl?.xhrs.add(x); x.send(body);
+  });
 }
 async function addVideoDrive(src, onMsg){
   const id=newId(), ext=videoExt(src.name,src.mime), key='v/'+id+'.'+ext;
@@ -691,23 +721,29 @@ async function addVideoDrive(src, onMsg){
     return rec;
   }catch(e){ api('/api/file/'+key,{method:'DELETE'}).catch(()=>{}); throw e; }
 }
-async function putVideo(key, blob, onPct){
-  const type=blob.type||'video/mp4';
-  if(blob.size<=PART){ await api('/api/file/'+key,{method:'PUT',headers:{'content-type':type},body:blob}); onPct?.(1); return; }
-  const {uploadId}=await (await api('/api/mpu/create?key='+encodeURIComponent(key),{method:'POST'})).json();
-  const q='key='+encodeURIComponent(key)+'&uploadId='+encodeURIComponent(uploadId);
+async function putVideo(key, blob, onProg, ctl){
+  const type=blob.type||'video/mp4', total=blob.size, t0=performance.now();
+  const loaded=new Map();
+  const report=()=>{ const sent=[...loaded.values()].reduce((a,b)=>a+b,0), sec=(performance.now()-t0)/1000;
+    onProg?.({sent:Math.min(sent,total), total, bps: sec>2 ? sent/sec : 0}); };
+  const tick=setInterval(report,1000);
   try{
-    const n=Math.ceil(blob.size/PART), parts=new Array(n); let next=0, sent=0;
-    const sendPart=async i=>{
-      for(let tries=0;;){
-        try{ parts[i]=await (await api(`/api/mpu/part?${q}&n=${i+1}`,{method:'PUT',body:blob.slice(i*PART,(i+1)*PART)})).json(); break; }
-        catch(e){ if(++tries>=3 || e.status===401) throw e; await new Promise(ok=>setTimeout(ok,1500*tries)); }
-      }
-      onPct?.(++sent/n);
-    };
-    await Promise.all(Array.from({length:Math.min(PART_PARALLEL,n)},async()=>{ while(next<n) await sendPart(next++); }));
-    await api('/api/mpu/complete?'+q,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({parts})});
-  }catch(e){ api('/api/mpu/abort?'+q,{method:'POST'}).catch(()=>{}); throw e; }
+    if(total<=PART){ await xhrPut('/api/file/'+key, blob, {type, ctl, onBytes:b=>{ loaded.set(0,b); report(); }}); loaded.set(0,total); report(); return; }
+    const {uploadId}=await (await api('/api/mpu/create?key='+encodeURIComponent(key),{method:'POST'})).json();
+    const q='key='+encodeURIComponent(key)+'&uploadId='+encodeURIComponent(uploadId);
+    try{
+      const n=Math.ceil(total/PART), parts=new Array(n); let next=0;
+      const sendPart=async i=>{
+        for(let tries=0;;){
+          try{ parts[i]=await xhrPut(`/api/mpu/part?${q}&n=${i+1}`, blob.slice(i*PART,(i+1)*PART), {ctl, onBytes:b=>{ loaded.set(i,b); report(); }}); break; }
+          catch(e){ loaded.set(i,0); if(++tries>=3 || e.status===401 || ctl?.aborted) throw e; await new Promise(ok=>setTimeout(ok,1500*tries)); }
+        }
+        loaded.set(i,Math.min(PART,total-i*PART)); report();
+      };
+      await Promise.all(Array.from({length:Math.min(PART_PARALLEL,n)},async()=>{ while(next<n) await sendPart(next++); }));
+      await api('/api/mpu/complete?'+q,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({parts})});
+    }catch(e){ api('/api/mpu/abort?'+q,{method:'POST'}).catch(()=>{}); throw e; }
+  } finally { clearInterval(tick); }
 }
 
 async function ingest(sources){
@@ -741,7 +777,7 @@ async function ingest(sources){
       if(src.cm) rec.cm=1;
       rec._f=rec.f.map(decodeFace);
       S.photos.push(rec); faces+=rec.f.length; pending++;
-      if(pending>=SAVE_EVERY){ await saveIndex(); pending=0; }
+      if(pending>=SAVE_EVERY || src.vid){ await saveIndex(); pending=0; }     // video tốn công: lưu ngay để dừng giữa chừng không mất
     }catch(e){
       if(S.stop) break;                                  // bấm Dừng giữa lúc quét video
       console.error(src.name,e); fails++; lastErr=e.message;
@@ -1155,7 +1191,7 @@ async function buildPerson(x, tpl, head){
     const ext=blob.type.includes('mp4')?'mp4':'webm';
     if($('#batchDl').checked) saveBlob(blob,safeName(name||('Khach-'+x.id))+'_GO-GLOBAL_RECAP.'+ext);
     const key='v/rc'+newId()+'.'+ext;
-    await putVideo(key,blob,f=>btLog(`${head}: đang đăng video lên web ${Math.round(f*100)}%`));
+    await putVideo(key,blob,i=>btLog(`${head}: đăng video lên web · ${upText(i)}`));
     const old=(S.recaps||[]).filter(rc=>rc.av===x.av);
     S.recaps=[...(S.recaps||[]).filter(rc=>rc.av!==x.av),
       {key, av:x.av, f:personDescs(x).slice(0,6).map(encodeFace), name, dur:Math.round(plan.dur*10)/10, at:Date.now(), tpl:tpl.name, bytes:blob.size}];
