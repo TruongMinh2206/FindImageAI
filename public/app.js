@@ -46,28 +46,52 @@ async function api(path, opts={}){
   }
   return r;
 }
-async function loadIndex(){
+// Dữ liệu khuôn mặt nằm riêng trong faces.json (nặng); index.json chỉ còn thông tin nhẹ để trang hiện ngay.
+const FACE_FIELDS = ['f','b','q','g','ts','ft'];
+const withFaces = p => ({...p, _f: p.v===FACE_VERSION ? (p.f||[]).map(decodeFace) : []});   // vector của bộ AI cũ không dùng được
+async function loadIndex({faces=true}={}){
   const d = await (await api('/api/index?t=' + Date.now())).json();
   S.info = d.info || {};
   S.people = d.people || [];
   S.recaps = d.recaps || [];
-  S.photos = (d.photos || []).map(p => ({...p, _f: p.v===FACE_VERSION ? (p.f||[]).map(decodeFace) : []}));   // vector của bộ AI cũ không dùng được
+  S.photos = (d.photos || []).map(withFaces);       // album cũ: khuôn mặt còn nằm trong index.json
   S.photos.sort(byTime);
+  S.facesReady = d.photos?.some(p=>p.f) ? Promise.resolve() : loadFaces();
+  if(faces) await S.facesReady;
 }
+async function loadFaces(){
+  const F = (await (await api('/api/faces?t=' + Date.now())).json()).faces;
+  if(!F) return;
+  S.photos = S.photos.map(p => F[p.id] ? withFaces({...p, ...F[p.id]}) : p);
+  S.facesVer = (S.facesVer||0) + 1;                  // để các số đếm theo khuôn mặt được tính lại
+}
+const facesReady = () => S.facesReady || Promise.resolve();
 // merge=true (khi đang nhập): đọc bản trên máy chủ, giữ lại ảnh/video tab khác vừa thêm và thông tin album mới nhất
 async function saveIndex({merge=false}={}){
+  await facesReady();
   if(merge){
     try{
       const d=await (await api('/api/index?t='+Date.now())).json();
       const have=new Set(S.photos.map(p=>p.id));
-      for(const p of d.photos||[]) if(!have.has(p.id) && !S.gone.has(p.id)) S.photos.push({...p, _f: p.v===FACE_VERSION ? (p.f||[]).map(decodeFace) : []});
+      const add=(d.photos||[]).filter(p=>!have.has(p.id) && !S.gone.has(p.id));
+      if(add.length){
+        const F=add.some(p=>p.f) ? {} : ((await (await api('/api/faces?t='+Date.now())).json()).faces||{});
+        for(const p of add) S.photos.push(withFaces({...p, ...(F[p.id]||{})}));
+      }
       if(d.info) S.info=d.info;
       if(d.recaps) S.recaps=d.recaps;
     }catch(e){ console.warn('Không đọc được bản mới nhất để gộp', e); }
   }
-  const out = { v:FACE_VERSION, updatedAt: Date.now(), info: S.info, people: S.people,
-    recaps: (S.recaps||[]).map(({_f, ...rest}) => rest),
-    photos: S.photos.map(({_f, ...rest}) => rest) };
+  const now = Date.now(), faces = {}, photos = [];
+  for(const {_f, ...p} of S.photos){
+    const light = {...p}, fx = {};
+    for(const k of FACE_FIELDS) if(k in p){ fx[k] = p[k]; delete light[k]; }
+    faces[p.id] = fx; photos.push(light);
+  }
+  // ghi faces.json trước: khách đọc index.json mới luôn tìm được khuôn mặt tương ứng
+  await api('/api/faces', {method:'PUT', headers:{'content-type':'application/json'}, body: JSON.stringify({v:FACE_VERSION, updatedAt:now, faces})});
+  const out = { v:FACE_VERSION, updatedAt: now, info: S.info, people: S.people,
+    recaps: (S.recaps||[]).map(({_f, ...rest}) => rest), photos };
   await api('/api/index', {method:'PUT', headers:{'content-type':'application/json'}, body: JSON.stringify(out)});
 }
 
@@ -173,7 +197,8 @@ function videoSegs(p, descs, th){
 const curTh = () => S.strict?STRICT_T:S.threshold;
 let countCache={key:'',m:new Map()};
 function personCounts(){
-  const key=S.people.length+'|'+S.photos.length+'|'+(S.people[0]?.av||'');
+  if(S.people.length && S.people.every(x=>x.n!=null)) return new Map(S.people.map(x=>[x.id,x.n]));   // đếm sẵn lúc gom nhóm
+  const key=S.people.length+'|'+S.photos.length+'|'+(S.people[0]?.av||'')+'|'+(S.facesVer||0);
   if(countCache.key!==key){ const m=new Map(); for(const x of S.people) m.set(x.id,matchPhotos(personDescs(x),STRICT_T).size); countCache={key,m}; }
   return countCache.m;
 }
@@ -199,7 +224,8 @@ const onAct=(name,fn)=>document.querySelectorAll(`[data-act=${name}]`).forEach(b
 onAct('people',openPeople); $('#peopleStat').onclick=openPeople;
 $('#selfieBtn').onclick=()=>{ $('#peopleModal').classList.add('hidden'); openFace(); };
 function toGrid(){ $('#bar').scrollIntoView({behavior:'smooth'}); }
-function pickPerson(id){
+async function pickPerson(id){
+  if(!S.photos.some(p=>p._f?.length)){ toast('Đang tải dữ liệu khuôn mặt…',3000); await facesReady(); }
   const x=S.people.find(x=>x.id===id), descs=x?personDescs(x):[];
   if(!descs.length){ toast('Không đọc được khuôn mặt mẫu của người này.'); return; }
   S.person=id; S.strict=true; S.selfie=descs; S.selfieUrl=fileUrl(x.av); S.sort='match'; S.addMode=false;
@@ -379,6 +405,7 @@ async function runSelfie(file){
     await loadModels(t=>msg.textContent=t);
     msg.textContent='Đang nhận diện khuôn mặt…';
     const dets=await scanFaces(bmp,false);           // mặt to nhất đứng đầu
+    await facesReady();
     if(!dets.length){
       s2.classList.add('done');
       say('Không thấy khuôn mặt nào trong ảnh','Hãy dùng ảnh chụp thẳng, đủ sáng, mặt chiếm phần lớn khung hình.');
@@ -913,6 +940,7 @@ async function clusterFaces(onMsg){
   }
   const keep=new Set(people.map(x=>x.av));
   S.people=people;
+  for(const x of people) x.n=matchPhotos(personDescs(x),STRICT_T).size;   // đếm sẵn để khách mở trang không phải tính
   await saveIndex();
   for(const av of oldAv) if(!keep.has(av)) api('/api/file/'+av,{method:'DELETE'}).catch(()=>{});
   if(S.person && !people.some(x=>x.id===S.person)) S.person=null;
@@ -1368,12 +1396,17 @@ $('#rcShare').onclick=async()=>{
   try{
     const cfg=await (await fetch('/api/config')).json();
     S.publicUrl=cfg.publicUrl||''; S.hasDrive=!!cfg.hasDrive;
-    await loadIndex();
+    await loadIndex({faces:false});
     delete note.dataset.loading; note.textContent='';
   }catch(e){
     delete note.dataset.loading; note.textContent='Không tải được album: '+e.message;
   }
+  renderAll();
   let pw=null; try{ pw=sessionStorage.getItem('album.pw'); }catch(e){}
   if(pw) await tryLogin(pw);
+  // khách đã chọn mặt từ lần trước: chờ dữ liệu khuôn mặt rồi mới lọc (tránh báo nhầm "không có ảnh")
+  if(S.selfie?.length){ note.dataset.loading='1'; note.textContent='Đang tải dữ liệu khuôn mặt…'; }
+  try{ await facesReady(); }catch(e){ console.warn('Không tải được dữ liệu khuôn mặt', e); }
+  delete note.dataset.loading; note.textContent='';
   recompute(); showChip(); renderAll();
 })();

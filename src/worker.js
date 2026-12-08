@@ -10,6 +10,7 @@
 //   ASSETS – thư mục public/
 
 const INDEX_KEY = 'index.json';
+const FACES_KEY = 'faces.json';  // dữ liệu khuôn mặt của từng ảnh/video, tách riêng cho trang mở nhanh
 const ADMIN_KEY = 'admin.json';   // cấu hình chỉ quản trị xem được (VD: link thư mục Drive của từng team)
 const FILE_RE = /^((p|t|f)\/[A-Za-z0-9_-]{6,80}\.jpg|l\/[A-Za-z0-9_-]{6,64}\.png|v\/[A-Za-z0-9_-]{6,80}\.(mp4|m4v|mov|webm)|a\/[A-Za-z0-9_-]{6,80}\.(mp3|m4a|aac|wav|ogg))$/;
 // .mov của điện thoại thường là H.264 nên trả về dạng video/mp4 để trình duyệt chịu phát
@@ -73,6 +74,20 @@ export default {
         await env.BUCKET.put(INDEX_KEY, req.body, {
           httpMetadata: { contentType: 'application/json; charset=utf-8', cacheControl: 'no-store' },
         });
+        return json({ ok: true });
+      }
+    }
+
+    // Dữ liệu khuôn mặt (vector, khung mặt…) tách khỏi index.json để trang mở nhanh; khách chỉ cần khi tìm mặt
+    if (path === '/api/faces') {
+      if (method === 'GET') {
+        const obj = await env.BUCKET.get(FACES_KEY);
+        if (!obj) return json({ faces: null });
+        return new Response(obj.body, { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+      }
+      if (method === 'PUT') {
+        if (!isAdmin(req, env)) return json({ error: 'Sai mật khẩu' }, 401);
+        await env.BUCKET.put(FACES_KEY, req.body, { httpMetadata: { contentType: 'application/json; charset=utf-8', cacheControl: 'no-store' } });
         return json({ ok: true });
       }
     }
