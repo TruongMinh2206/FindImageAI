@@ -718,23 +718,61 @@ function xhrPut(url, body, {type, onBytes, ctl}={}){
     ctl?.xhrs.add(x); x.send(body);
   });
 }
+const DRIVE_PART = 16*1048576;    // mỗi lần máy chủ chép 16 MB từ Drive sang R2
+const DRIVE_PARALLEL = 3, DRIVE_PART_TIMEOUT = 120;   // số phần chép cùng lúc; giây chờ tối đa mỗi phần
+// Chép video Drive sang R2 theo từng phần: mỗi phần là 1 yêu cầu ngắn, có hạn chờ và tự thử lại
+async function driveCopyChunked(src, key, onMsg){
+  const total=src.size, n=Math.ceil(total/DRIVE_PART), t0=Date.now(), done=new Map();
+  const q0='key='+encodeURIComponent(key);
+  const {uploadId}=await (await api('/api/mpu/create?'+q0,{method:'POST'})).json();
+  const q=q0+'&uploadId='+encodeURIComponent(uploadId)+'&id='+encodeURIComponent(src.driveId);
+  const show=()=>{ const sent=[...done.values()].reduce((x,y)=>x+y,0), sec=(Date.now()-t0)/1000, bps=sec>3?sent/sec:0;
+    onMsg(`đang chép từ Drive ${Math.floor(sent/total*100)}% (${MB(sent)}/${MB(total)} MB${bps?` · ${MB(bps)} MB/s · còn khoảng ${fmtSec((total-sent)/bps)}`:''})`); };
+  const tick=setInterval(show,1000); show();
+  const parts=new Array(n); let next=0;
+  try{
+    const copyPart=async i=>{
+      const start=i*DRIVE_PART, end=Math.min(total,start+DRIVE_PART)-1;
+      for(let tries=0;;tries++){
+        if(S.stop) throw new Error('Đã dừng');
+        const ctl=new AbortController(), tm=setTimeout(()=>ctl.abort(),DRIVE_PART_TIMEOUT*1000);
+        try{
+          parts[i]=await (await api(`/api/drive/copypart?${q}&n=${i+1}&start=${start}&end=${end}`,{method:'POST',signal:ctl.signal})).json();
+          done.set(i,end-start+1); return;
+        }catch(e){
+          if(e.status===401 || /từng phần/.test(e.message)) throw e;
+          if(tries>=3) throw new Error(ctl.signal.aborted?`phần ${i+1}/${n} chép quá ${DRIVE_PART_TIMEOUT} giây`:e.message);
+          await new Promise(ok=>setTimeout(ok,2000*(tries+1)));       // nghỉ rồi thử lại riêng phần này
+        }finally{ clearTimeout(tm); }
+      }
+    };
+    await Promise.all(Array.from({length:Math.min(DRIVE_PARALLEL,n)},async()=>{ while(next<n) await copyPart(next++); }));
+    await api('/api/mpu/complete?'+q0+'&uploadId='+encodeURIComponent(uploadId),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({parts})});
+    return total;
+  }catch(e){ api('/api/mpu/abort?'+q0+'&uploadId='+encodeURIComponent(uploadId),{method:'POST'}).catch(()=>{}); throw e; }
+  finally{ clearInterval(tick); }
+}
 async function addVideoDrive(src, onMsg){
   const id=newId(), ext=videoExt(src.name,src.mime), key='v/'+id+'.'+ext;
-  const mb=Math.max(1,Math.round(src.size/1048576)), limit=90+Math.round(mb*1.5);   // giây chờ tối đa (~0,7 MB/s)
-  const t0=Date.now(), ctl=new AbortController(), timer=setInterval(()=>{
-    const sec=Math.round((Date.now()-t0)/1000);
-    onMsg(`đang chép từ Drive sang kho lưu trữ (${mb} MB) · ${sec} giây`);
-    if(sec>=limit || S.stop) ctl.abort();
-  },1000);
-  onMsg(`đang chép từ Drive sang kho lưu trữ (${mb} MB)…`);
   let size;
-  try{ size=(await (await api(`/api/drive/copy?id=${encodeURIComponent(src.driveId)}&key=${encodeURIComponent(key)}`,{method:'POST',signal:ctl.signal})).json()).size; }
-  catch(e){
-    if(e.status===401) throw e;
-    if(ctl.signal.aborted){ if(S.stop) throw new Error('Đã dừng'); throw new Error(`chép từ Drive quá ${limit} giây, đã bỏ qua (file ${mb} MB)`); }
-    console.warn('Không chép thẳng được, chuyển sang tải qua máy', e); return null;
+  if(src.size>0){
+    try{ size=await driveCopyChunked(src, key, onMsg); }
+    catch(e){
+      if(e.status===401 || S.stop) throw e;
+      if(!/từng phần/.test(e.message)) throw new Error('Không chép được từ Drive: '+e.message);
+      src={...src, size:0};                                           // Drive không cho tải từng đoạn: chép cả file
+    }
   }
-  finally{ clearInterval(timer); }
+  if(!(src.size>0) && !size){
+    // Drive không cho biết dung lượng: chép cả file 1 lần như cũ
+    const t0=Date.now(), ctl=new AbortController(), timer=setInterval(()=>{
+      const sec=Math.round((Date.now()-t0)/1000); onMsg(`đang chép từ Drive sang kho lưu trữ · ${sec} giây`);
+      if(sec>=600 || S.stop) ctl.abort();
+    },1000);
+    try{ size=(await (await api(`/api/drive/copy?id=${encodeURIComponent(src.driveId)}&key=${encodeURIComponent(key)}`,{method:'POST',signal:ctl.signal})).json()).size; }
+    catch(e){ if(e.status===401) throw e; if(S.stop) throw new Error('Đã dừng'); console.warn('Không chép thẳng được, chuyển sang tải qua máy', e); return null; }
+    finally{ clearInterval(timer); }
+  }
   try{
     const s=await scanVideo('/api/file/'+key,{deep:false,step:vidStep(),shouldStop:()=>S.stop,onProgress:(k,n)=>onMsg(`quét khung hình ${k}/${n}`)});
     const big=await canvasBlob(toCanvas(s.poster,2048),.86), thC=toCanvas(s.poster,720), th=await canvasBlob(thC,.8);

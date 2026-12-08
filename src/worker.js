@@ -174,7 +174,7 @@ export default {
     }
 
     // Nhập ảnh từ Google Drive (chỉ quản trị)
-    if (path.startsWith('/api/drive/') && (method === 'GET' || (method === 'POST' && path === '/api/drive/copy'))) {
+    if (path.startsWith('/api/drive/') && (method === 'GET' || (method === 'POST' && (path === '/api/drive/copy' || path === '/api/drive/copypart')))) {
       if (!isAdmin(req, env)) return json({ error: 'Sai mật khẩu' }, 401);
       const key = env.GOOGLE_API_KEY;
       const apiBase = env.DRIVE_API_BASE || 'https://www.googleapis.com/drive/v3';
@@ -206,6 +206,30 @@ export default {
           folders: all.filter(f => f.mimeType === 'application/vnd.google-apps.folder').map(f => ({ id: f.id, name: f.name })),
           next: d.nextPageToken || null,
         });
+      }
+
+      // Chép 1 phần (byte start–end) của video Drive vào 1 phần multipart upload trên R2.
+      // Trình duyệt chia file thành nhiều phần, gọi song song, phần nào lỗi/treo thì thử lại riêng phần đó.
+      if (path === '/api/drive/copypart') {
+        if (!key) return json({ error: 'Chưa đặt GOOGLE_API_KEY trên Cloudflare.' }, 400);
+        const id = url.searchParams.get('id') || '', dest = url.searchParams.get('key') || '', uploadId = url.searchParams.get('uploadId') || '';
+        const n = +url.searchParams.get('n'), start = +url.searchParams.get('start'), end = +url.searchParams.get('end');
+        if (!DRIVE_ID_RE.test(id)) return json({ error: 'Mã file không hợp lệ' }, 400);
+        if (!FILE_RE.test(dest) || !dest.startsWith('v/') || !uploadId) return json({ error: 'Tên file không hợp lệ' }, 400);
+        if (!Number.isInteger(n) || n < 1 || n > 10000 || !(start >= 0) || !(end >= start)) return json({ error: 'Phần không hợp lệ' }, 400);
+        const want = end - start + 1;
+        const r = await fetch(`${apiBase}/files/${id}?alt=media&supportsAllDrives=true&key=${key}`, { headers: { range: `bytes=${start}-${end}` } });
+        const ct = r.headers.get('content-type') || '', len = +r.headers.get('content-length') || 0;
+        if (!r.ok || /json|html|text\//.test(ct)) {
+          let msg = '';
+          try { msg = (await r.json()).error?.message || ''; } catch (e) {}
+          return json({ error: `Drive báo lỗi ${r.status}. ${msg}`.trim() }, 502);
+        }
+        // Drive phải trả đúng đoạn đã xin (206); nếu trả cả file thì chỉ chấp nhận khi đó đúng là cả file
+        if (r.status !== 206 && !(start === 0 && len === want)) { try { await r.body?.cancel(); } catch (e) {} return json({ error: 'Drive không hỗ trợ tải từng phần' }, 502); }
+        const body = len === want ? r.body : await r.arrayBuffer();
+        const part = await env.BUCKET.resumeMultipartUpload(dest, uploadId).uploadPart(n, body);
+        return json({ partNumber: part.partNumber, etag: part.etag });
       }
 
       // Chép video từ Drive thẳng sang R2 ngay trên Cloudflare (không đi qua mạng của máy quản trị)
