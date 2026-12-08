@@ -26,7 +26,7 @@ const S = {
   info:{}, photos:[], people:[], cat:null, kind:null, sort:'time', shown:0,
   selfie:null, selfieUrl:null, threshold:T_DEFAULT, matches:new Map(),
   person:null,
-  lbList:[], lbIdx:0, busy:false, stop:false,
+  lbList:[], lbIdx:0, busy:false, stop:false, gone:new Set(),
 };
 const fileUrl = key => key ? (S.publicUrl ? S.publicUrl + '/' + key : '/api/file/' + key) : '';
 const byTime = (a,b)=>(a.taken||a.at||0)-(b.taken||b.at||0);
@@ -54,7 +54,17 @@ async function loadIndex(){
   S.photos = (d.photos || []).map(p => ({...p, _f: p.v===FACE_VERSION ? (p.f||[]).map(decodeFace) : []}));   // vector của bộ AI cũ không dùng được
   S.photos.sort(byTime);
 }
-async function saveIndex(){
+// merge=true (khi đang nhập): đọc bản trên máy chủ, giữ lại ảnh/video tab khác vừa thêm và thông tin album mới nhất
+async function saveIndex({merge=false}={}){
+  if(merge){
+    try{
+      const d=await (await api('/api/index?t='+Date.now())).json();
+      const have=new Set(S.photos.map(p=>p.id));
+      for(const p of d.photos||[]) if(!have.has(p.id) && !S.gone.has(p.id)) S.photos.push({...p, _f: p.v===FACE_VERSION ? (p.f||[]).map(decodeFace) : []});
+      if(d.info) S.info=d.info;
+      if(d.recaps) S.recaps=d.recaps;
+    }catch(e){ console.warn('Không đọc được bản mới nhất để gộp', e); }
+  }
   const out = { v:FACE_VERSION, updatedAt: Date.now(), info: S.info, people: S.people,
     recaps: (S.recaps||[]).map(({_f, ...rest}) => rest),
     photos: S.photos.map(({_f, ...rest}) => rest) };
@@ -484,7 +494,7 @@ $('#lbDelete').onclick=async()=>{
   const what=isVid(p)?'video':'ảnh';
   if(!await ask(`Xoá ${what} này?`,`${what[0].toUpperCase()+what.slice(1)} sẽ bị xoá vĩnh viễn khỏi album, khách không thấy nữa.`,'Xoá')) return;
   try{
-    S.photos=S.photos.filter(x=>x.id!==p.id);
+    S.photos=S.photos.filter(x=>x.id!==p.id); S.gone.add(p.id);
     if(S.info.cover===p.id) delete S.info.cover;
     await saveIndex();
     for(const k of mediaKeys(p)) try{ await api('/api/file/'+k,{method:'DELETE'}); }catch(e){}
@@ -664,6 +674,8 @@ function applyVideoScan(rec, s){
 const vidStep = () => +$('#vidStep').value || 1;
 try{ const v=localStorage.getItem('album.vidStep'); if(v) $('#vidStep').value=v; }catch(e){}
 $('#vidStep').onchange=()=>{ try{ localStorage.setItem('album.vidStep',$('#vidStep').value); }catch(e){} };
+try{ const v=localStorage.getItem('album.importKind'); if(v) $('#importKind').value=v; }catch(e){}
+$('#importKind').onchange=()=>{ try{ localStorage.setItem('album.importKind',$('#importKind').value); }catch(e){} };
 async function addVideo(src, blob, onMsg){
   const id=newId(), ext=videoExt(src.name,src.mime||blob.type), key='v/'+id+'.'+ext;
   // tải lên ngay từ đầu, chạy song song với lúc AI quét mặt (mạng tải lên thường là khâu chậm nhất)
@@ -708,10 +720,21 @@ function xhrPut(url, body, {type, onBytes, ctl}={}){
 }
 async function addVideoDrive(src, onMsg){
   const id=newId(), ext=videoExt(src.name,src.mime), key='v/'+id+'.'+ext;
-  onMsg(`đang chép từ Drive sang kho lưu trữ (${Math.max(1,Math.round(src.size/1048576))} MB)…`);
+  const mb=Math.max(1,Math.round(src.size/1048576)), limit=90+Math.round(mb*1.5);   // giây chờ tối đa (~0,7 MB/s)
+  const t0=Date.now(), ctl=new AbortController(), timer=setInterval(()=>{
+    const sec=Math.round((Date.now()-t0)/1000);
+    onMsg(`đang chép từ Drive sang kho lưu trữ (${mb} MB) · ${sec} giây`);
+    if(sec>=limit || S.stop) ctl.abort();
+  },1000);
+  onMsg(`đang chép từ Drive sang kho lưu trữ (${mb} MB)…`);
   let size;
-  try{ size=(await (await api(`/api/drive/copy?id=${encodeURIComponent(src.driveId)}&key=${encodeURIComponent(key)}`,{method:'POST'})).json()).size; }
-  catch(e){ if(e.status===401) throw e; console.warn('Không chép thẳng được, chuyển sang tải qua máy', e); return null; }
+  try{ size=(await (await api(`/api/drive/copy?id=${encodeURIComponent(src.driveId)}&key=${encodeURIComponent(key)}`,{method:'POST',signal:ctl.signal})).json()).size; }
+  catch(e){
+    if(e.status===401) throw e;
+    if(ctl.signal.aborted){ if(S.stop) throw new Error('Đã dừng'); throw new Error(`chép từ Drive quá ${limit} giây, đã bỏ qua (file ${mb} MB)`); }
+    console.warn('Không chép thẳng được, chuyển sang tải qua máy', e); return null;
+  }
+  finally{ clearInterval(timer); }
   try{
     const s=await scanVideo('/api/file/'+key,{deep:false,step:vidStep(),shouldStop:()=>S.stop,onProgress:(k,n)=>onMsg(`quét khung hình ${k}/${n}`)});
     const big=await canvasBlob(toCanvas(s.poster,2048),.86), thC=toCanvas(s.poster,720), th=await canvasBlob(thC,.8);
@@ -751,6 +774,10 @@ async function ingest(sources){
   if(!S.canEdit){ toast('Hãy đăng nhập quản trị trước.'); return; }
   const log=$('#upLog'), bar=$('#upBar');
   try{ await loadIndex(); }catch(e){ toast('Không đọc được album: '+e.message); return; }  // lấy bản mới nhất trước khi thêm
+  const kind=$('#importKind').value, all=sources.length;
+  if(kind!=='all') sources=sources.filter(s=>kind==='v'?s.vid:!s.vid);
+  const kindNote = kind==='p' ? ` (đang chọn chỉ nhập ảnh, bỏ qua ${all-sources.length} video)` : kind==='v' ? ` (đang chọn chỉ nhập video, bỏ qua ${all-sources.length} ảnh)` : '';
+  if(!sources.length){ log.textContent='Không có file nào để nhập'+kindNote+'.'; return; }
   const existing=new Map(S.photos.map(p=>[p.name+'|'+p.osize,p]));
   const todo=sources.filter(s=>!existing.has(s.name+'|'+s.size));
   const skipped=sources.length-todo.length;
@@ -758,7 +785,7 @@ async function ingest(sources){
   let retag=0;
   for(const src of sources){ const p=existing.get(src.name+'|'+src.size); if(p && ((src.cat && p.c!==src.cat) || (!!src.cm!==!!p.cm))){ if(src.cat) p.c=src.cat; if(src.cm) p.cm=1; else delete p.cm; retag++; } }
   if(retag){ try{ await saveIndex(); renderAll(); }catch(e){ toast('Không lưu được tên team: '+e.message); } }
-  if(!todo.length){ log.textContent=`Tất cả ${sources.length} ảnh/video này đã có trong album.${retag?` Đã gắn tên team cho ${retag} ảnh/video.`:''}`; return; }
+  if(!todo.length){ log.textContent=`Tất cả ${sources.length} ảnh/video này đã có trong album.${retag?` Đã gắn tên team cho ${retag} ảnh/video.`:''}${kindNote}`; return; }
   S.busy=true; S.stop=false; $('#stopUpload').classList.remove('hidden'); bar.style.width='0';
   let done=0, faces=0, fails=0, pending=0, lastErr=''; const t0=Date.now(), deep=$('#deepChk').checked;
   try{ await loadModels(t=>log.textContent=t); }
@@ -777,7 +804,7 @@ async function ingest(sources){
       if(src.cm) rec.cm=1;
       rec._f=rec.f.map(decodeFace);
       S.photos.push(rec); faces+=rec.f.length; pending++;
-      if(pending>=SAVE_EVERY || src.vid){ await saveIndex(); pending=0; }     // video tốn công: lưu ngay để dừng giữa chừng không mất
+      if(pending>=SAVE_EVERY || src.vid){ await saveIndex({merge:true}); pending=0; }     // video tốn công: lưu ngay để dừng giữa chừng không mất
     }catch(e){
       if(S.stop) break;                                  // bấm Dừng giữa lúc quét video
       console.error(src.name,e); fails++; lastErr=e.message;
@@ -790,14 +817,14 @@ async function ingest(sources){
     log.textContent=`Đã xử lý ${done}/${todo.length} ảnh · ${faces} khuôn mặt${fails?` · ${fails} lỗi (${lastErr})`:''}${done<todo.length?` · còn khoảng ${eta>90?Math.round(eta/60)+' phút':eta+' giây'}`:''}`;
     if(done%25===0){ S.photos.sort(byTime); renderAll(); }
   }
-  try{ if(pending) await saveIndex(); }catch(e){ toast('Lưu danh sách ảnh bị lỗi: '+e.message); }
+  try{ if(pending) await saveIndex({merge:true}); }catch(e){ toast('Lưu danh sách ảnh bị lỗi: '+e.message); }
   S.photos.sort(byTime);
   const nVid=S.photos.filter(p=>isVid(p)&&p.at>=t0).length, nImg=done-fails-nVid;
   const summary=`${[nImg?nImg+' ảnh':'',nVid?nVid+' video':''].filter(Boolean).join(' và ')||'0 ảnh'} mới, ${faces} khuôn mặt${skipped?`, bỏ qua ${skipped} ảnh đã có`:''}${fails?`, ${fails} ảnh lỗi (${lastErr})`:''}${retag?`, gắn tên team cho ${retag} ảnh/video đã có`:''}`;
   try{ if(done-fails>0) await clusterFaces(t=>log.textContent=t); }catch(e){ console.error(e); toast('Gom nhóm khuôn mặt bị lỗi: '+e.message); }
   S.busy=false; $('#stopUpload').classList.add('hidden');
   recompute(); renderAll();
-  log.textContent=`Xong: ${summary}. Đã gom được ${S.people.length} người.`;
+  log.textContent=`Xong: ${summary}. Đã gom được ${S.people.length} người.${kindNote}`;
   toast('Thêm ảnh xong');
 }
 

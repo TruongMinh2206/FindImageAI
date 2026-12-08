@@ -460,7 +460,7 @@ footer button{color:var(--muted);text-decoration:underline;min-height:44px;paddi
 
     <div class="section">
       <h3>Thêm ảnh &amp; video</h3>
-      <p class="sub">AI quét khuôn mặt từng ảnh ngay trong trình duyệt, nén ảnh còn tối đa 2048px rồi lưu. Video (nên dưới 2 phút, mã H.264) được quét mỗi giây 1 khung hình để biết ai xuất hiện ở đoạn nào, rồi lưu nguyên bản. Giữ tab mở đến khi xong và chỉ chạy trên 1 máy cùng lúc. Bị ngắt giữa chừng thì chạy lại, ảnh đã có sẽ tự bỏ qua.</p>
+      <p class="sub">AI quét khuôn mặt từng ảnh ngay trong trình duyệt, nén ảnh còn tối đa 2048px rồi lưu. Video (nên quay 1080p, dưới 2 phút) được quét mỗi 1–2 giây 1 khung hình để biết ai xuất hiện ở đoạn nào, rồi lưu nguyên bản. Video từ Drive được máy chủ chép thẳng, không đi qua máy này. Giữ tab mở đến khi xong và chỉ chạy trên 1 máy cùng lúc. Bị ngắt giữa chừng thì chạy lại, ảnh đã có sẽ tự bỏ qua.</p>
 
       <div class="field"><label for="teamName">Thư mục Google Drive của từng team (để chế độ "Bất kỳ ai có đường liên kết"). Khách sẽ lọc được ảnh theo team chụp.</label>
         <div class="teamrow"><input id="teamName" placeholder="Tên team / vị trí, VD: Team sân khấu"><input id="driveUrl" placeholder="Link thư mục: https://drive.google.com/drive/folders/…"><button class="btn primary" id="addTeam">Thêm &amp; nhập</button></div>
@@ -469,6 +469,12 @@ footer button{color:var(--muted);text-decoration:underline;min-height:44px;paddi
       </div>
       <div class="row left" style="margin-top:10px;gap:18px">
         <label class="chk"><input type="checkbox" id="deepChk" checked> Quét kỹ mặt nhỏ trong ảnh (chậm hơn 3–4 lần)</label>
+        <label class="chk">Nhập:
+          <select id="importKind" style="min-height:32px;border:1px solid var(--line);border-radius:8px;padding:2px 6px;background:#fff">
+            <option value="all" selected>Ảnh và video</option>
+            <option value="p">Chỉ ảnh (nhập video sau)</option>
+            <option value="v">Chỉ video</option>
+          </select></label>
         <label class="chk">Quét video:
           <select id="vidStep" style="min-height:32px;border:1px solid var(--line);border-radius:8px;padding:2px 6px;background:#fff">
             <option value="2" selected>mỗi 2 giây (nhanh gấp đôi)</option>
