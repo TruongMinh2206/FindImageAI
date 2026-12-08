@@ -597,10 +597,12 @@ function renderTeams(){
   const teams=S.teams||[];
   $('#driveBtn').classList.toggle('hidden',!teams.length);
   for(const t of teams){
-    const n=S.photos.filter(p=>p.c===t.name).length;
+    const mine=S.photos.filter(p=>p.c===t.name), nv=mine.filter(isVid).length;
     const row=document.createElement('div'); row.className='teamitem';
     const info=document.createElement('div'); const b=document.createElement('b'); b.textContent=t.name||'(không tên – dùng tên thư mục con)';
-    const sm=document.createElement('small'); sm.textContent=`${n.toLocaleString('vi-VN')} ảnh/video · thư mục …${t.id.slice(-8)}`; info.append(b,sm);
+    const sm=document.createElement('small'); sm.textContent=`${(mine.length-nv).toLocaleString('vi-VN')} ảnh · ${nv} video · `;
+    const lk=document.createElement('a'); lk.href='https://drive.google.com/drive/folders/'+t.id; lk.target='_blank'; lk.rel='noopener';
+    lk.textContent='mở thư mục Drive …'+t.id.slice(-8); lk.title='Mở đúng thư mục Drive mà dòng này đang lấy ảnh, video'; sm.appendChild(lk); info.append(b,sm);
     const imp=document.createElement('button'); imp.className='btn'; imp.textContent='Nhập'; imp.onclick=()=>importDrive([t]);
     const del=document.createElement('button'); del.className='btn danger'; del.textContent='Bỏ';
     del.onclick=async()=>{ if(!await ask('Bỏ thư mục này?',`Ngừng lấy ảnh từ thư mục của "${t.name}". Ảnh đã nhập vẫn giữ nguyên trong album.`,'Bỏ')) return;
