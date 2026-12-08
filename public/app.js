@@ -849,6 +849,11 @@ async function ingest(sources){
   if(!S.canEdit){ toast('Hãy đăng nhập quản trị trước.'); return; }
   const log=$('#upLog'), bar=$('#upBar');
   try{ await loadIndex(); }catch(e){ toast('Không đọc được album: '+e.message); return; }  // lấy bản mới nhất trước khi thêm
+  // máy ảnh lưu cả JPG lẫn RAW cho cùng 1 kiểu: có JPG thì bỏ RAW (nặng gấp ~6 lần, cùng nội dung)
+  const RAW_RE=/\.(raf|cr2|cr3|nef|arw|dng|orf|rw2|pef|srw)$/i, stem=n=>n.replace(/\.[^.]+$/,'').toLowerCase();
+  const jpgs=new Set(sources.filter(s=>!s.vid && !RAW_RE.test(s.name)).map(s=>stem(s.name)));
+  const nRaw=sources.length; sources=sources.filter(s=>!RAW_RE.test(s.name) || !jpgs.has(stem(s.name)));
+  const rawNote=nRaw>sources.length?` Bỏ qua ${nRaw-sources.length} file RAW đã có bản JPG.`:'';
   const kind=$('#importKind').value, all=sources.length;
   if(kind!=='all') sources=sources.filter(s=>kind==='v'?s.vid:!s.vid);
   const kindNote = kind==='p' ? ` (đang chọn chỉ nhập ảnh, bỏ qua ${all-sources.length} video)` : kind==='v' ? ` (đang chọn chỉ nhập video, bỏ qua ${all-sources.length} ảnh)` : '';
@@ -860,7 +865,7 @@ async function ingest(sources){
   let retag=0;
   for(const src of sources){ const p=existing.get(src.name+'|'+src.size); if(p && ((src.cat && p.c!==src.cat) || (!!src.cm!==!!p.cm))){ if(src.cat) p.c=src.cat; if(src.cm) p.cm=1; else delete p.cm; retag++; } }
   if(retag){ try{ await saveIndex(); renderAll(); }catch(e){ toast('Không lưu được tên team: '+e.message); } }
-  if(!todo.length){ log.textContent=`Tất cả ${sources.length} ảnh/video này đã có trong album.${retag?` Đã gắn tên team cho ${retag} ảnh/video.`:''}${kindNote}`; return; }
+  if(!todo.length){ log.textContent=`Tất cả ${sources.length} ảnh/video này đã có trong album.${retag?` Đã gắn tên team cho ${retag} ảnh/video.`:''}${kindNote}${rawNote}`; return; }
   S.busy=true; S.stop=false; $('#stopUpload').classList.remove('hidden'); bar.style.width='0';
   let done=0, faces=0, fails=0, pending=0, lastErr=''; const t0=Date.now(), deep=$('#deepChk').checked;
   try{ await loadModels(t=>log.textContent=t); }
@@ -913,7 +918,7 @@ async function ingest(sources){
   try{ if(done-fails>0) await clusterFaces(t=>log.textContent=t); }catch(e){ console.error(e); toast('Gom nhóm khuôn mặt bị lỗi: '+e.message); }
   S.busy=false; $('#stopUpload').classList.add('hidden');
   recompute(); renderAll();
-  log.textContent=`Xong: ${summary}. Đã gom được ${S.people.length} người.${kindNote}`;
+  log.textContent=`Xong: ${summary}. Đã gom được ${S.people.length} người.${kindNote}${rawNote}`;
   toast('Thêm ảnh xong');
 }
 
