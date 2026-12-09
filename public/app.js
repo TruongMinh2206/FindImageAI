@@ -228,7 +228,7 @@ async function pickPerson(id){
   if(!S.photos.some(p=>p._f?.length)){ toast('Đang tải dữ liệu khuôn mặt…',3000); await facesReady(); }
   const x=S.people.find(x=>x.id===id), descs=x?personDescs(x):[];
   if(!descs.length){ toast('Không đọc được khuôn mặt mẫu của người này.'); return; }
-  S.person=id; S.strict=true; S.selfie=descs; S.selfieUrl=fileUrl(x.av); S.sort='match'; S.addMode=false;
+  S.person=id; S.strict=true; S.selfie=descs; S.selfieUrl=fileUrl(x.av); S.sort='match'; S.addMode=false; S.included=new Set([id]);
   recompute(); saveSelfie();
   $('#peopleModal').classList.add('hidden'); showChip(); renderGrid(); toGrid();
   if(S.wantVideo){ S.wantVideo=false; openMyVideo(); } else recapHint();
@@ -367,10 +367,46 @@ function showChip(){
   const rv=myRecap();
   $('#myRecap').classList.toggle('hidden',!rv);
   $('#mkVideo').classList.toggle('hidden',!!rv || !(S.info.templates||[]).length);
-  if(S.strict){ $('#selChipImg').src=S.selfieUrl||''; $('#selChipTxt').textContent='Ảnh rất giống khuôn mặt đã chọn'; }
-  else { $('#selChipImg').src=S.selfieUrl||''; $('#selChipTxt').textContent='Ảnh khớp với selfie của bạn'; }
+  $('#selChipImg').src=S.selfieUrl||'';
+  $('#selChipTxt').textContent = S.strict ? 'Ảnh rất giống khuôn mặt đã chọn' : S.person ? 'Ảnh giống bạn, gồm cả ảnh có thể là bạn' : 'Ảnh khớp với selfie của bạn';
+  renderAlsoMe();
 }
-$('#clearSel').onclick=()=>{ S.strict=false; S.person=null; S.selfie=null; S.selfieUrl=null; S.matches.clear(); if(S.sort==='match') S.sort='time'; saveSelfie(); showChip(); renderPeople(); renderGrid(); };
+// AI có thể tách 1 người thành vài nhóm (chụp nghiêng, đeo kính, đội mũ…). Gợi ý các khuôn mặt gần giống để khách tự nhận.
+function alsoMeList(){
+  if(!S.selfie?.length) return [];
+  const ds=S.selfie, out=[];
+  for(const x of S.people){
+    if(S.included?.has(x.id)) continue;
+    let m=9; for(const a of personDescs(x)) for(const b of ds){ const d=dist(a,b); if(d<m) m=d; }
+    if(m>0.05 && m<1.0) out.push({x,m});        // m≈0: chính là nhóm đang chọn
+  }
+  return out.sort((a,b)=>a.m-b.m).slice(0,6).map(o=>o.x);
+}
+function renderAlsoMe(){
+  const box=$('#alsoMe'), host=$('#alsoList'); host.textContent='';
+  const list=hasFilter()?alsoMeList():[];
+  $('#alsoAsk').classList.toggle('hidden',!list.length);
+  for(const x of list){
+    const b=document.createElement('button'); b.className='also'; b.title='Đây cũng là tôi';
+    const img=document.createElement('img'); img.alt='Khuôn mặt gợi ý'; img.loading='lazy'; img.src=fileUrl(x.av); b.appendChild(img);
+    const plus=document.createElement('span'); plus.textContent='+'; b.appendChild(plus);
+    b.onclick=()=>addAlsoMe(x.id); host.appendChild(b);
+  }
+  $('#widenBtn').textContent = S.strict ? 'Tìm thêm ảnh có thể là bạn' : 'Chỉ hiện ảnh rất giống';
+  box.classList.toggle('hidden',!hasFilter());
+}
+function addAlsoMe(id){
+  const x=S.people.find(x=>x.id===id); if(!x) return;
+  S.selfie=[...S.selfie, ...personDescs(x)]; (S.included ||= new Set()).add(id);
+  recompute(); saveSelfie(); showChip(); renderGrid();
+  toast(`Đã thêm. Đang hiện ${S.matches.size} ảnh của bạn.`);
+}
+$('#widenBtn').onclick=()=>{
+  if(S.strict){ S.strict=false; S.threshold=T_LIKE; } else S.strict=true;
+  recompute(); saveSelfie(); showChip(); renderGrid();
+  toast(S.strict?'Chỉ hiện ảnh rất giống bạn.':`Đang hiện ${S.matches.size} ảnh, gồm cả ảnh "Có thể giống" — kiểm tra nhãn trên từng ảnh.`,5000);
+};
+$('#clearSel').onclick=()=>{ S.strict=false; S.person=null; S.included=new Set(); S.selfie=null; S.selfieUrl=null; S.matches.clear(); if(S.sort==='match') S.sort='time'; saveSelfie(); showChip(); renderPeople(); renderGrid(); };
 
 /* ---------------- tìm bằng selfie ---------------- */
 function openFace(){

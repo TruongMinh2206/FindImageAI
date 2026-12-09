@@ -14,7 +14,9 @@ const T_STEP = 0.05, T_MIN = 0.65;
 const LOOSE = 0.98;            // khoảng cách trung bình trong nhóm vượt mức này = nhóm lỏng, phải tách
 const OUTLIER = 1.0;           // xa tâm nhóm hơn mức này thì loại khỏi nhóm
 const SMALL_T = 0.75;          // mặt nhỏ phải gần tâm nhóm hơn mức này
-const SAME_REP = 0.85;         // 2 nhóm có mặt mẫu gần hơn mức này là cùng một người
+const SAME_REP = 0.85;         // 2 nhóm có mặt rõ nhất gần hơn mức này là cùng một người (gộp lại)
+const N_TOPS = 8;              // số mặt mẫu mỗi người (dùng để tìm ảnh của người đó)
+const TOP_SPREAD = 0.35;       // mặt mẫu nên khác nhau ít nhất mức này (nhiều góc mặt)
 
 function d2(a, b, limit) {
   let s = 0;
@@ -105,12 +107,29 @@ export async function clusterFaces(F, { minPhotos = 2, maxPeople = 400, onProgre
     cl.photos = new Set(cl.all.map(i => F[i].pid)).size;
   }
   clusters = clusters.filter(c => c.photos >= minPhotos).sort((a, b) => b.photos - a.photos).slice(0, maxPeople);
-  // Mỗi người: chọn tối đa 3 mặt mẫu to, rõ, gần tâm nhóm nhất (mặt đầu tiên làm ảnh đại diện)
+  // Mỗi người: chọn tối đa N_TOPS mặt mẫu to, rõ, gần tâm nhóm, và khác nhau (nhiều góc mặt) để tìm ảnh không sót
   const score = (i, cl) => Math.min(F[i].q, 200) - 150 * dist(F[i].d, cl.c);
-  for (const cl of clusters) cl.tops = [...cl.m].sort((a, b) => score(b, cl) - score(a, cl)).slice(0, 3);
-  // Hai nhóm có mặt mẫu quá giống nhau là cùng một người bị tách: chỉ giữ nhóm lớn hơn
-  const kept = [];
-  for (const cl of clusters) if (!kept.some(k => dist(F[k.tops[0]].d, F[cl.tops[0]].d) < SAME_REP)) kept.push(cl);
+  const pickTops = cl => {
+    const sorted = [...cl.m].sort((a, b) => score(b, cl) - score(a, cl)), out = [];
+    for (const i of sorted) { if (out.length >= N_TOPS) break; if (out.every(t => dist(F[t].d, F[i].d) > TOP_SPREAD)) out.push(i); }
+    for (const i of sorted) { if (out.length >= N_TOPS) break; if (!out.includes(i)) out.push(i); }
+    return out;   // out[0] là mặt rõ nhất, làm ảnh đại diện
+  };
+  for (const cl of clusters) cl.tops = pickTops(cl);
+  // Hai nhóm có mặt rõ nhất gần như trùng nhau là cùng một người bị tách: GỘP lại (trước đây bỏ hẳn nhóm nhỏ → mất ảnh).
+  // Chỉ gộp khi rất chắc; các trường hợp lưng chừng để khách tự xác nhận ("Đây cũng là bạn?") vì đo khoảng cách
+  // không tách được người khác nhau đeo kính râm / chụp nghiêng.
+  const parent = clusters.map((_, k) => k), root = k => parent[k] === k ? k : (parent[k] = root(parent[k]));
+  for (let a = 0; a < clusters.length; a++) for (let b = a + 1; b < clusters.length; b++)
+    if (dist(F[clusters[a].tops[0]].d, F[clusters[b].tops[0]].d) < SAME_REP) parent[root(b)] = root(a);
+  const groups = new Map();
+  clusters.forEach((cl, k) => { const r = root(k); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(cl); });
+  const kept = [...groups.values()].map(g => {
+    if (g.length === 1) return g[0];
+    const m = [...new Set(g.flatMap(c => c.m))], all = [...new Set(g.flatMap(c => c.all))];
+    const cl = { m, all, c: centroid(m, F) }; cl.photos = new Set(all.map(i => F[i].pid)).size; cl.tops = pickTops(cl);
+    return cl;
+  }).sort((a, b) => b.photos - a.photos);
   const labels = new Int32Array(F.length), reps = [], tops = [];
   kept.forEach((cl, k) => { for (const i of cl.all) labels[i] = k + 1; reps.push(cl.tops[0]); tops.push(cl.tops); });
   return { labels, reps, tops };
