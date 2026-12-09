@@ -258,7 +258,8 @@ function currentList(){
   list=[...list];
   if(S.sort==='new') list.sort((a,b)=>byTime(b,a));
   else if(S.sort==='name') list.sort((a,b)=>(a.name||'').localeCompare(b.name||'','vi',{numeric:true}));
-  else if(S.selfie?.length && S.sort==='match') list.sort((a,b)=>S.matches.get(a.id)-S.matches.get(b.id));
+  else if(S.selfie?.length && S.sort==='match'){ const grp=p=>(p._f?.length||0)>3?1:0;   // ảnh cá nhân trước, ảnh tập thể sau
+    list.sort((a,b)=>grp(a)-grp(b) || S.matches.get(a.id)-S.matches.get(b.id)); }
   else list.sort(byTime);
   return list;
 }
@@ -320,7 +321,7 @@ function renderVideoBtn(){ document.querySelectorAll('[data-act=myvideo]').forEa
 $('#viewAllBtn').onclick=toGrid;
 $('#heroFind').onclick=openPeople;   // nút lớn ngay đầu trang: chọn khuôn mặt hoặc tìm bằng selfie
 new IntersectionObserver(es=>{ const away=es[0].intersectionRatio>0.35; $('#dock').classList.toggle('away',away); if(away) $('#sortMenu').classList.add('hidden'); },{threshold:[0,0.35,1]}).observe($('#hero'));
-const SORT_NAME={time:'Cũ trước',new:'Mới trước',name:'Tên ảnh',match:'Giống nhất'};
+const SORT_NAME={time:'Cũ trước',new:'Mới trước',name:'Tên ảnh',match:'Ảnh cá nhân trước'};
 function renderSort(){ document.querySelectorAll('.sortlbl').forEach(e=>e.textContent=SORT_NAME[S.sort]||''); }
 onAct('sort',e=>{
   e.stopPropagation(); const m=$('#sortMenu'), r=e.currentTarget.getBoundingClientRect(), wasHidden=m.classList.contains('hidden');
@@ -1057,6 +1058,61 @@ $('#clusterBtn').onclick=async()=>{
 };
 
 $('#stopRescan').onclick=()=>{ S.stop=true; };
+
+// Nhiều khách chỉ được QUAY video cá nhân, không được chụp ảnh: trích khung hình rõ mặt nhất của từng người
+// trong mỗi video thành ảnh (video 4K nên ảnh rất nét), khách lọc mặt là thấy như ảnh thường.
+const SNAP_Q = 140, SNAP_MAX = 4;      // chỉ lấy mặt to (px trên khung 1920); tối đa 4 ảnh mỗi video
+$('#snapBtn').onclick=async()=>{
+  if(S.busy){ toast('Đang xử lý, chờ xong lượt này.'); return; }
+  if(otherTabImporting()){ toast('Đang có tab khác nhập ảnh/video. Chờ tab đó xong rồi làm.',5000); return; }
+  const log=$('#clusterLog');
+  try{ await loadIndex(); }catch(e){ log.textContent='Lỗi: '+e.message; return; }
+  const vids=S.photos.filter(p=>isVid(p) && !p.snap && p.v===FACE_VERSION);
+  if(!vids.length){ log.textContent='Tất cả video đã được tạo ảnh rồi.'; return; }
+  // mỗi khuôn mặt to trong video: lấy khung hình rõ nhất; các thời điểm gần nhau (< 1,5 giây) chỉ lấy 1 ảnh
+  const plan=vids.map(p=>{ const ts=[];
+    (p.q||[]).map((q,i)=>({q,t:p.ft?.[i]})).filter(x=>x.q>=SNAP_Q && x.t!=null).sort((a,b)=>b.q-a.q)
+      .forEach(x=>{ if(ts.length<SNAP_MAX && ts.every(t=>Math.abs(t-x.t)>1.5)) ts.push(x.t); });
+    return {p, ts:ts.sort((a,b)=>a-b)}; });
+  const total=plan.reduce((a,x)=>a+x.ts.length,0);
+  if(!total){ vids.forEach(p=>p.snap=1); try{ await saveIndex({merge:true}); }catch(e){} log.textContent='Các video còn lại không có khuôn mặt đủ to để tạo ảnh.'; return; }
+  if(!await ask('Tạo ảnh cá nhân từ video?',`Trích khoảng ${total} ảnh rõ mặt từ ${vids.length} video (mỗi khuôn mặt to lấy khung hình rõ nhất). Giữ tab mở, mất khoảng ${Math.max(1,Math.ceil(total*4/60))} phút. Dừng giữa chừng thì lần sau chạy tiếp.`,'Bắt đầu')) return;
+  S.busy=true; S.stop=false; lockImport(); $('#stopRescan').classList.remove('hidden'); $('#snapBtn').disabled=true;
+  let made=0, done=0, pending=0, fails=0;
+  try{
+    await loadModels(t=>log.textContent=t);
+    for(const {p,ts} of plan){
+      if(S.stop) break;
+      if(ts.length){
+        let vid=null;
+        try{
+          vid=await openVideo('/api/file/'+vidKey(p));
+          for(const t of ts){
+            if(S.stop) break;
+            await vid.seek(t); const c=vid.frame(4096);
+            const res=await scanFaces(c,false); if(!res.length) continue;
+            const big=await canvasBlob(toCanvas(c,2048),.88), thC=toCanvas(c,720), th=await canvasBlob(thC,.8);
+            const id=newId(); await putJpg('p/'+id+'.jpg',big); await putJpg('t/'+id+'.jpg',th);
+            const rec={ id, name:`${p.name.replace(/\.[^.]+$/,'')} · ảnh ${fmtTime(t)}.jpg`, osize:Math.round(t*10), w:thC.width, h:thC.height,
+              bytes:big.size+th.size, at:Date.now(), taken:(p.taken||0)+Math.round(t*1000), from:p.id,
+              f:res.map(r=>encodeFace(r.d)), b:res.map(r=>r.b), q:res.map(r=>r.q), g:res.map(()=>0), v:FACE_VERSION };
+            if(p.c) rec.c=p.c; if(p.cm) rec.cm=1; rec._f=rec.f.map(decodeFace);
+            S.photos.push(rec); made++; pending++;
+          }
+        }catch(e){ if(S.stop) break; console.warn('Không tạo được ảnh từ', p.name, e); fails++; }
+        finally{ vid?.close(); }
+      }
+      if(S.stop) break;
+      p.snap=1; done++;
+      if(pending>=10 || done%10===0){ await saveIndex({merge:true}); pending=0; }
+      log.textContent=`Đã xử lý ${done}/${vids.length} video · tạo được ${made} ảnh${fails?` · ${fails} video lỗi`:''}`;
+    }
+    await saveIndex({merge:true});
+    if(made) await clusterFaces(t=>log.textContent=t);
+    log.textContent=`${S.stop?'Đã dừng. ':''}Đã tạo ${made} ảnh cá nhân từ ${done} video${fails?` (${fails} video không đọc được)`:''}. Đang có ${S.people.length} người.`;
+  }catch(e){ log.textContent='Lỗi: '+e.message; }
+  S.busy=false; unlockImport(); $('#stopRescan').classList.add('hidden'); $('#snapBtn').disabled=false; recompute(); renderAll();
+};
 $('#rescanBtn').onclick=async()=>{
   if(S.busy){ toast('Đang xử lý, chờ xong lượt này.'); return; }
   const log=$('#clusterLog');
