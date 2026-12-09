@@ -64,7 +64,11 @@ img{max-width:100%}
 .hlogos .txt{font-weight:600;letter-spacing:.3em;text-transform:uppercase;font-size:13px;opacity:.95}
 .hero h1{font-size:clamp(26px,4.6vw,48px);font-weight:600;line-height:1.2;text-wrap:balance;text-shadow:0 2px 16px rgba(0,0,0,.35)}
 .hsub{margin-top:10px;font-size:clamp(13px,1.6vw,16px);font-weight:500;letter-spacing:.08em;text-transform:uppercase;opacity:.92}
-.hero .btn.white{margin-top:26px}
+.herobtns{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin-top:26px}
+.hero .btn.findme{background:var(--pink);border-color:var(--pink);color:#4a1d30;min-height:52px;padding:0 30px;font-size:16px;font-weight:700;box-shadow:0 8px 30px rgba(0,0,0,.25)}
+.hero .btn.findme svg{width:20px;height:20px}
+.hero .btn.findme:hover{background:#f5b9cd;transform:translateY(-1px)}
+.herohint{margin-top:12px;font-size:13px;color:rgba(255,255,255,.85);text-shadow:0 1px 8px rgba(0,0,0,.4)}
 .hero.nocover{background:linear-gradient(160deg,var(--pink-100),var(--pink) 60%,#eea3bb)}
 .hero.nocover::after{display:none}
 .hero.nocover .inner{color:var(--ink)}
@@ -314,7 +318,11 @@ footer button{color:var(--muted);text-decoration:underline;min-height:44px;paddi
     <div class="hlogos" id="brand"></div>
     <h1 id="title">Đang tải album…</h1>
     <p class="hsub" id="heroSub"></p>
-    <button class="btn white" id="viewAllBtn">Xem album</button>
+    <div class="herobtns">
+      <button class="btn findme" id="heroFind"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="10" r="3"/><path d="M7 18c1-2.5 3-3.5 5-3.5s4 1 5 3.5"/></svg>Tìm ảnh của bạn</button>
+      <button class="btn white" id="viewAllBtn">Xem album</button>
+    </div>
+    <p class="herohint">Chọn khuôn mặt của bạn hoặc tìm bằng ảnh selfie</p>
   </div>
 </section>
 

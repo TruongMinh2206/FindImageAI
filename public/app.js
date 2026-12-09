@@ -318,6 +318,7 @@ function renderVideoBtn(){ document.querySelectorAll('[data-act=myvideo]').forEa
 
 /* ---------------- thanh công cụ ---------------- */
 $('#viewAllBtn').onclick=toGrid;
+$('#heroFind').onclick=openPeople;   // nút lớn ngay đầu trang: chọn khuôn mặt hoặc tìm bằng selfie
 new IntersectionObserver(es=>{ const away=es[0].intersectionRatio>0.35; $('#dock').classList.toggle('away',away); if(away) $('#sortMenu').classList.add('hidden'); },{threshold:[0,0.35,1]}).observe($('#hero'));
 const SORT_NAME={time:'Cũ trước',new:'Mới trước',name:'Tên ảnh',match:'Giống nhất'};
 function renderSort(){ document.querySelectorAll('.sortlbl').forEach(e=>e.textContent=SORT_NAME[S.sort]||''); }
