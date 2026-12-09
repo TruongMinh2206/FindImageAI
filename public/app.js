@@ -414,7 +414,7 @@ async function runSelfie(file){
     }
     const best={descriptor:dets[0].d}, bb=dets[0].b.map(v=>v/1000), bw=bb[2]*c.width, bh=bb[3]*c.height, side=Math.max(bw,bh)*1.8;
     const fc=document.createElement('canvas'); fc.width=fc.height=200;
-    const fx=fc.getContext('2d'); fx.fillStyle='#fdeef3'; fx.fillRect(0,0,200,200);
+    const fx=fc.getContext('2d'); fx.fillStyle='#e9f1fc'; fx.fillRect(0,0,200,200);
     fx.drawImage(c,bb[0]*c.width+bw/2-side/2,bb[1]*c.height+bh/2-side/2,side,side,0,0,200,200);
     S.selfieUrl=fc.toDataURL('image/jpeg',.8); $('#selfiePreview').src=S.selfieUrl;
     if(S.addMode && S.selfie?.length && S.selfie.length<MAX_SELFIES) S.selfie=[...S.selfie,best.descriptor]; else S.selfie=[best.descriptor];
@@ -978,7 +978,7 @@ async function makeAvatar(face, key){
   const w=b[2]*bmp.width, h=b[3]*bmp.height, cx=b[0]*bmp.width+w/2, cy=b[1]*bmp.height+h/2;
   const side=Math.max(w,h)*1.7;
   const c=document.createElement('canvas'); c.width=c.height=160;
-  const ctx=c.getContext('2d'); ctx.fillStyle='#fdeef3'; ctx.fillRect(0,0,160,160);
+  const ctx=c.getContext('2d'); ctx.fillStyle='#e9f1fc'; ctx.fillRect(0,0,160,160);
   ctx.drawImage(bmp,cx-side/2,cy-side/2-h*0.05,side,side,0,0,160,160);
   bmp.close?.();
   await api('/api/file/'+key,{method:'PUT',headers:{'content-type':'image/jpeg'},body:await canvasBlob(c,.85)});
