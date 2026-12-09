@@ -1,6 +1,6 @@
 // FindImageAI – logic trang album (chạy trên Cloudflare Worker + R2)
 import { clusterFaces as runCluster } from './cluster.js';
-import { loadModels, scanFaces, toCanvas, FACE_VERSION } from './faces.js';
+import { loadModels, scanFaces, toCanvas, FACE_VERSION, DETECTOR } from './faces.js';
 import { scanVideo, openVideo, isVideoFile, videoExt, fmtTime, mergeSegs } from './video.js';
 import { parseScript, planVideo, Renderer, fmtT, canvasSize, pickMime, dayOf, WANT_NAME } from './editor.js';
 import { GO_GLOBAL_60 } from './kichban-go-global.js';
@@ -689,26 +689,31 @@ $('#addTeam').onclick=async()=>{
 $('#driveBtn').onclick=()=>importDrive(S.teams||[]);
 
 // Đọc hết ảnh/video trong các thư mục (kể cả thư mục con) rồi nhập; ảnh/video đã có thì chỉ gắn lại tên team
+// Đọc hết ảnh/video trong các thư mục Drive (kể cả thư mục con); mỗi file kèm tên thư mục (cat) và cờ "cảnh chung" (cm)
+async function listDriveFiles(teams, onMsg){
+  const files=[];
+  for(const t of teams){
+    const queue=[{id:t.id,cat:t.name||'',cm:false}], seen=new Set([t.id]);
+    while(queue.length){
+      const {id:folder,cat,cm}=queue.shift(); let token=null;
+      do{
+        onMsg?.(`Đang đọc thư mục Drive${t.name?' của '+t.name:''}… (${files.length})`);
+        const d=await (await api('/api/drive/list?folder='+folder+(token?'&pageToken='+encodeURIComponent(token):''))).json();
+        for(const f of d.files) files.push({...f,cat,cm});
+        for(const sub of d.folders) if(!seen.has(sub.id)){ seen.add(sub.id); queue.push({id:sub.id,cat:cat||sub.name,cm:cm||COMMON_RE.test(sub.name)}); }
+        token=d.next;
+      }while(token);
+    }
+  }
+  return files;
+}
 async function importDrive(teams){
   if(S.busy){ toast('Đang xử lý, chờ xong lượt này.'); return; }
   if(!S.hasDrive){ toast('Chưa đặt GOOGLE_API_KEY trên Cloudflare.'); return; }
   if(!teams.length) return;
   const log=$('#upLog'), btns=[$('#driveBtn'),$('#addTeam')]; btns.forEach(b=>b.disabled=true);
   try{
-    const files=[];
-    for(const t of teams){
-      const queue=[{id:t.id,cat:t.name||'',cm:false}], seen=new Set([t.id]);
-      while(queue.length){
-        const {id:folder,cat,cm}=queue.shift(); let token=null;
-        do{
-          log.textContent=`Đang đọc thư mục Drive${t.name?' của '+t.name:''}… (${files.length})`;
-          const d=await (await api('/api/drive/list?folder='+folder+(token?'&pageToken='+encodeURIComponent(token):''))).json();
-          for(const f of d.files) files.push({...f,cat,cm});
-          for(const sub of d.folders) if(!seen.has(sub.id)){ seen.add(sub.id); queue.push({id:sub.id,cat:cat||sub.name,cm:cm||COMMON_RE.test(sub.name)}); }
-          token=d.next;
-        }while(token);
-      }
-    }
+    const files=await listDriveFiles(teams, t=>log.textContent=t);
     if(!files.length){ log.textContent='Không thấy ảnh, video nào. Kiểm tra thư mục đã để "Bất kỳ ai có đường liên kết" chưa.'; return; }
     btns.forEach(b=>b.disabled=false); const orig=$('#origChk').checked;
     await ingest(files.map(f=>{ const vid=isVideoFile(f);
@@ -729,12 +734,12 @@ async function addPhoto(src, blob, deep){
   await putJpg('p/'+id+'.jpg',big); await putJpg('t/'+id+'.jpg',th);
   return { id, name:src.name, osize:src.size, w:thC.width, h:thC.height, bytes:big.size+th.size,
     at:Date.now(), taken:src.taken||0,
-    f:res.map(r=>encodeFace(r.d)), b:res.map(r=>r.b), q:res.map(r=>r.q), g:res.map(()=>0), v:FACE_VERSION };
+    f:res.map(r=>encodeFace(r.d)), b:res.map(r=>r.b), q:res.map(r=>r.q), g:res.map(()=>0), v:FACE_VERSION, det:DETECTOR };
 }
 // Ghi kết quả quét video vào bản ghi: mỗi "vệt" khuôn mặt là 1 mặt, kèm các đoạn thời gian xuất hiện
 function applyVideoScan(rec, s){
   Object.assign(rec,{ dur:s.dur, f:s.faces.map(x=>encodeFace(x.d)), b:s.faces.map(x=>x.b), q:s.faces.map(x=>x.q),
-    g:s.faces.map(()=>0), ts:s.faces.map(x=>x.ts), ft:s.faces.map(x=>x.ft), v:FACE_VERSION });
+    g:s.faces.map(()=>0), ts:s.faces.map(x=>x.ts), ft:s.faces.map(x=>x.ft), v:FACE_VERSION, det:DETECTOR });
   return rec;
 }
 // Khoảng cách giữa 2 khung hình được quét trong video (giây); nhớ lựa chọn trên máy quản trị
@@ -1095,7 +1100,7 @@ $('#snapBtn').onclick=async()=>{
             const id=newId(); await putJpg('p/'+id+'.jpg',big); await putJpg('t/'+id+'.jpg',th);
             const rec={ id, name:`${p.name.replace(/\.[^.]+$/,'')} · ảnh ${fmtTime(t)}.jpg`, osize:Math.round(t*10), w:thC.width, h:thC.height,
               bytes:big.size+th.size, at:Date.now(), taken:(p.taken||0)+Math.round(t*1000), from:p.id,
-              f:res.map(r=>encodeFace(r.d)), b:res.map(r=>r.b), q:res.map(r=>r.q), g:res.map(()=>0), v:FACE_VERSION };
+              f:res.map(r=>encodeFace(r.d)), b:res.map(r=>r.b), q:res.map(r=>r.q), g:res.map(()=>0), v:FACE_VERSION, det:DETECTOR };
             if(p.c) rec.c=p.c; if(p.cm) rec.cm=1; rec._f=rec.f.map(decodeFace);
             S.photos.push(rec); made++; pending++;
           }
@@ -1113,38 +1118,47 @@ $('#snapBtn').onclick=async()=>{
   }catch(e){ log.textContent='Lỗi: '+e.message; }
   S.busy=false; unlockImport(); $('#stopRescan').classList.add('hidden'); $('#snapBtn').disabled=false; recompute(); renderAll();
 };
+// Quét lại khuôn mặt bằng bộ tìm mặt mới (YuNet): bắt được nhiều mặt nhỏ trong ảnh đoàn hơn hẳn bộ cũ.
+// Ảnh lấy lại từ Drive (bản 3200 px như lúc nhập; bản lưu trên web chỉ 2048 px); không có trên Drive thì dùng bản lưu.
 $('#rescanBtn').onclick=async()=>{
   if(S.busy){ toast('Đang xử lý, chờ xong lượt này.'); return; }
+  if(otherTabImporting()){ toast('Đang có tab khác nhập ảnh/video. Chờ tab đó xong rồi làm.',5000); return; }
   const log=$('#clusterLog');
   try{ await loadIndex(); }catch(e){ log.textContent='Lỗi: '+e.message; return; }
-  const todo=S.photos.filter(p=>p.v!==FACE_VERSION);
-  if(!todo.length){ log.textContent='Tất cả ảnh đã được quét bằng bộ AI mới rồi.'; return; }
-  if(!await ask('Quét lại khuôn mặt?',`Quét lại ${todo.length} ảnh đã có bằng bộ AI mới (không cần nhập lại từ Drive). Mất vài giây mỗi ảnh, cần giữ tab mở. Dừng giữa chừng thì lần sau chạy tiếp.`,'Bắt đầu')) return;
-  S.busy=true; S.stop=false; $('#stopRescan').classList.remove('hidden'); $('#rescanBtn').disabled=true;
-  let done=0, pending=0, fails=0; const t0=Date.now();
+  const todo=S.photos.filter(p=>p.det!==DETECTOR || p.v!==FACE_VERSION).sort((a,b)=>isVid(a)-isVid(b));   // ảnh trước, video sau
+  if(!todo.length){ log.textContent='Tất cả ảnh, video đã được quét bằng bộ AI mới rồi.'; return; }
+  const nv=todo.filter(isVid).length;
+  if(!await ask('Quét lại khuôn mặt bằng AI mới?',`Quét lại ${todo.length-nv} ảnh và ${nv} video bằng bộ tìm mặt mới (bắt được nhiều mặt nhỏ trong ảnh đoàn hơn hẳn). Ảnh được lấy lại từ Drive. Mất khoảng ${Math.max(1,Math.round(((todo.length-nv)*5+nv*8)/60))} phút, cần giữ tab mở. Dừng giữa chừng thì lần sau chạy tiếp; ảnh chưa quét lại vẫn tìm được như cũ.`,'Bắt đầu')) return;
+  S.busy=true; S.stop=false; lockImport(); $('#stopRescan').classList.remove('hidden'); $('#rescanBtn').disabled=true;
+  let done=0, pending=0, fails=0, more=0; const t0=Date.now();
   try{
+    // tìm lại file gốc trên Drive theo tên + dung lượng
+    const drive=new Map();
+    if(S.hasDrive && (S.teams||[]).length){ try{ for(const f of await listDriveFiles(S.teams, t=>log.textContent=t)) drive.set(f.name+'|'+(+f.size||0), f.id); }catch(e){ console.warn('Không đọc được Drive, dùng ảnh đã lưu', e); } }
     await loadModels(t=>log.textContent=t);
     for(const p of todo){
       if(S.stop) break;
       try{
+        const before=p.f?.length||0;
         if(isVid(p)){
-          const blob=await (await api('/api/file/'+vidKey(p))).blob();
-          applyVideoScan(p, await scanVideo(blob,{step:vidStep(),shouldStop:()=>S.stop})); p._f=p.f.map(decodeFace);
+          applyVideoScan(p, await scanVideo('/api/file/'+vidKey(p),{step:vidStep(),shouldStop:()=>S.stop})); p.det=DETECTOR;
         } else {
-          const bmp=await createImageBitmap(await (await fetch('/api/file/p/'+p.id+'.jpg')).blob());
-          const res=await scanFaces(bmp,true); bmp.close?.();
-          p.f=res.map(r=>encodeFace(r.d)); p._f=p.f.map(decodeFace); p.b=res.map(r=>r.b); p.q=res.map(r=>r.q); p.g=res.map(()=>0); p.v=FACE_VERSION;
+          const id=!p.from && drive.get(p.name+'|'+p.osize);
+          const blob=id ? await (await api('/api/drive/img?id='+id)).blob() : await (await fetch('/api/file/p/'+p.id+'.jpg')).blob();
+          const bmp=await fileToBitmap(blob); const res=await scanFaces(bmp,true); bmp.close?.();
+          Object.assign(p,{ f:res.map(r=>encodeFace(r.d)), b:res.map(r=>r.b), q:res.map(r=>r.q), g:res.map(()=>0), v:FACE_VERSION, det:DETECTOR });
         }
-        if(++pending>=SAVE_EVERY){ await saveIndex(); pending=0; }
-      }catch(e){ console.error(p.id,e); fails++; if(e.status===401) break; }
+        p._f=p.f.map(decodeFace); more+=Math.max(0,p.f.length-before);
+        if(++pending>=SAVE_EVERY){ await saveIndex({merge:true}); pending=0; }
+      }catch(e){ if(S.stop) break; console.error(p.name,e); fails++; if(e.status===401) break; }
       done++; const eta=Math.round((Date.now()-t0)/done*(todo.length-done)/1000);
-      log.textContent=`Đã quét lại ${done}/${todo.length} ảnh${fails?` · ${fails} lỗi`:''} · còn khoảng ${eta>90?Math.round(eta/60)+' phút':eta+' giây'}`;
+      log.textContent=`Đã quét lại ${done}/${todo.length} · thêm ${more} khuôn mặt${fails?` · ${fails} lỗi`:''} · còn khoảng ${eta>90?Math.round(eta/60)+' phút':eta+' giây'}`;
     }
-    if(pending) await saveIndex();
+    if(pending) await saveIndex({merge:true});
     await clusterFaces(t=>log.textContent=t);
-    log.textContent=`Đã quét lại ${done-fails} ảnh, gom được ${S.people.length} người.`;
+    log.textContent=`${S.stop?'Đã dừng. ':''}Đã quét lại ${done-fails} ảnh/video, tìm thêm ${more} khuôn mặt. Gom được ${S.people.length} người.`;
   }catch(e){ log.textContent='Lỗi: '+e.message; }
-  S.busy=false; $('#stopRescan').classList.add('hidden'); $('#rescanBtn').disabled=false; recompute(); renderAll();
+  S.busy=false; unlockImport(); $('#stopRescan').classList.add('hidden'); $('#rescanBtn').disabled=false; recompute(); renderAll();
 };
 
 $('#purgeBtn').onclick=async()=>{
