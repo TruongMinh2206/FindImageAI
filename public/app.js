@@ -844,6 +844,21 @@ async function putVideo(key, blob, onProg, ctl){
   } finally { clearInterval(tick); }
 }
 
+// Chỉ cho 1 tab nhập tại một thời điểm (2 tab cùng nhập sẽ tạo bản trùng)
+const TAB_ID = Math.random().toString(36).slice(2);
+let lockTimer = null;
+function otherTabImporting(){
+  try{ const l=JSON.parse(localStorage.getItem('album.importLock')||'null'); return l && l.tab!==TAB_ID && Date.now()-l.at<20000; }catch(e){ return false; }
+}
+function lockImport(){
+  const beat=()=>{ try{ localStorage.setItem('album.importLock',JSON.stringify({tab:TAB_ID,at:Date.now()})); }catch(e){} };
+  beat(); clearInterval(lockTimer); lockTimer=setInterval(beat,5000);
+}
+function unlockImport(){
+  clearInterval(lockTimer); lockTimer=null;
+  try{ const l=JSON.parse(localStorage.getItem('album.importLock')||'null'); if(l?.tab===TAB_ID) localStorage.removeItem('album.importLock'); }catch(e){}
+}
+window.addEventListener('pagehide',()=>{ if(lockTimer) unlockImport(); });
 async function ingest(sources){
   if(S.busy){ toast('Đang xử lý, chờ xong lượt này.'); return; }
   if(!S.canEdit){ toast('Hãy đăng nhập quản trị trước.'); return; }
@@ -866,10 +881,12 @@ async function ingest(sources){
   for(const src of sources){ const p=existing.get(src.name+'|'+src.size); if(p && ((src.cat && p.c!==src.cat) || (!!src.cm!==!!p.cm))){ if(src.cat) p.c=src.cat; if(src.cm) p.cm=1; else delete p.cm; retag++; } }
   if(retag){ try{ await saveIndex(); renderAll(); }catch(e){ toast('Không lưu được tên team: '+e.message); } }
   if(!todo.length){ log.textContent=`Tất cả ${sources.length} ảnh/video này đã có trong album.${retag?` Đã gắn tên team cho ${retag} ảnh/video.`:''}${kindNote}${rawNote}`; return; }
+  if(otherTabImporting()){ log.textContent='Đang có một tab khác nhập ảnh/video vào album này. Hãy để tab đó chạy xong (hoặc đóng nó) rồi bấm lại, tránh bị nhập trùng.'; return; }
+  lockImport();
   S.busy=true; S.stop=false; $('#stopUpload').classList.remove('hidden'); bar.style.width='0';
   let done=0, faces=0, fails=0, pending=0, lastErr=''; const t0=Date.now(), deep=$('#deepChk').checked;
   try{ await loadModels(t=>log.textContent=t); }
-  catch(e){ log.textContent='Không tải được mô hình AI: '+e.message; S.busy=false; $('#stopUpload').classList.add('hidden'); return; }
+  catch(e){ log.textContent='Không tải được mô hình AI: '+e.message; S.busy=false; unlockImport(); $('#stopUpload').classList.add('hidden'); return; }
   const direct = src => src.vid && src.driveId;              // video Drive: máy chủ chép thẳng, không tải về máy
   // chép trước video Drive kế tiếp (việc của máy chủ) trong lúc trình duyệt quét video hiện tại
   let cur=-1; const copies=[];
@@ -916,7 +933,7 @@ async function ingest(sources){
   const nVid=S.photos.filter(p=>isVid(p)&&p.at>=t0).length, nImg=done-fails-nVid;
   const summary=`${[nImg?nImg+' ảnh':'',nVid?nVid+' video':''].filter(Boolean).join(' và ')||'0 ảnh'} mới, ${faces} khuôn mặt${skipped?`, bỏ qua ${skipped} ảnh đã có`:''}${fails?`, ${fails} ảnh lỗi (${lastErr})`:''}${retag?`, gắn tên team cho ${retag} ảnh/video đã có`:''}`;
   try{ if(done-fails>0) await clusterFaces(t=>log.textContent=t); }catch(e){ console.error(e); toast('Gom nhóm khuôn mặt bị lỗi: '+e.message); }
-  S.busy=false; $('#stopUpload').classList.add('hidden');
+  S.busy=false; unlockImport(); $('#stopUpload').classList.add('hidden');
   recompute(); renderAll();
   log.textContent=`Xong: ${summary}. Đã gom được ${S.people.length} người.${kindNote}${rawNote}`;
   toast('Thêm ảnh xong');
@@ -965,6 +982,35 @@ async function makeAvatar(face, key){
   bmp.close?.();
   await api('/api/file/'+key,{method:'PUT',headers:{'content-type':'image/jpeg'},body:await canvasBlob(c,.85)});
 }
+// File bị nhập 2 lần (cùng tên + cùng dung lượng): giữ 1 bản (ưu tiên bản mang tên thư mục đang dùng), xoá các bản thừa
+$('#dedupeBtn').onclick=async()=>{
+  if(S.busy){ toast('Đang xử lý, chờ xong lượt này.'); return; }
+  if(otherTabImporting()){ toast('Đang có tab khác nhập ảnh/video. Chờ tab đó xong rồi làm.',5000); return; }
+  const log=$('#clusterLog');
+  try{ await loadIndex(); }catch(e){ log.textContent='Lỗi: '+e.message; return; }
+  const names=new Set((S.teams||[]).map(t=>t.name).filter(Boolean)), groups=new Map();
+  for(const p of S.photos){ const k=p.name+'|'+p.osize; groups.set(k,(groups.get(k)||[]).concat(p)); }
+  const extra=[];
+  for(const g of groups.values()){
+    if(g.length<2) continue;
+    const keep=g.find(p=>names.has(p.c)) || g.find(p=>dayOf(p.c||'')!=null) || g.find(p=>p.f?.length) || g[0];   // ưu tiên bản mang tên thư mục đang dùng / nhãn "Ngày N"
+    extra.push(...g.filter(p=>p!==keep));
+  }
+  if(!extra.length){ log.textContent='Không có file nào bị nhập trùng.'; return; }
+  const gb=extra.reduce((a,p)=>a+(p.bytes||0),0)/1073741824;
+  if(!await ask('Xoá file bị nhập trùng?',`Tìm thấy ${extra.length} bản thừa (${gb.toFixed(2)} GB). Mỗi file giữ lại 1 bản, bản thừa bị xoá khỏi album và kho lưu trữ.`,'Xoá bản thừa')) return;
+  S.busy=true; $('#dedupeBtn').disabled=true;
+  try{
+    const drop=new Set(extra.map(p=>p.id));
+    S.photos=S.photos.filter(p=>!drop.has(p.id)); drop.forEach(id=>S.gone.add(id));
+    if(drop.has(S.info.cover)) delete S.info.cover;
+    await saveIndex();
+    let n=0; for(const p of extra){ for(const k of mediaKeys(p)) await api('/api/file/'+k,{method:'DELETE'}).catch(()=>{}); log.textContent=`Đang xoá file thừa… ${++n}/${extra.length}`; }
+    await clusterFaces(t=>log.textContent=t);
+    log.textContent=`Đã xoá ${extra.length} bản thừa (${gb.toFixed(2)} GB). Đã gom lại được ${S.people.length} người.`;
+  }catch(e){ log.textContent='Lỗi: '+e.message; }
+  S.busy=false; $('#dedupeBtn').disabled=false; recompute(); renderAll(); renderTeams();
+};
 $('#clusterBtn').onclick=async()=>{
   if(S.busy){ toast('Đang xử lý, chờ xong lượt này.'); return; }
   const log=$('#clusterLog'); S.busy=true; $('#clusterBtn').disabled=true;
